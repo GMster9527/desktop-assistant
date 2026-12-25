@@ -47,12 +47,57 @@ function applyMode(m) {
   }
 }
 
-// 单击球 = 展开；按住拖动 = 移动球
+function switchTab(name) {
+  const tab = document.querySelector(`.ptab[data-tab="${name}"]`);
+  if (tab) tab.click();
+}
+
+async function openPanel(tab) {
+  if (menuOpen) { menuOpen = false; hideBallMenu(); }
+  await window.api.showPanel();
+  applyMode('panel');
+  if (tab) switchTab(tab);
+}
+
+// ===== 悬浮球：hover 快捷菜单 =====
 const ballEl = $('#ball');
+const ballWrap = $('#ball');
+let menuOpen = false, menuTimer = null, hoverBall = false;
+
+function showBallMenu(dir) {
+  $('#ball-menu').hidden = false;
+  ballWrap.classList.remove('up', 'down');
+  ballWrap.classList.add(dir === 'up' ? 'up' : 'down');
+}
+function hideBallMenu() {
+  $('#ball-menu').hidden = true;
+}
+
+ballEl.addEventListener('mouseenter', () => {
+  hoverBall = true;
+  clearTimeout(menuTimer);
+  menuTimer = setTimeout(async () => {
+    const dir = await window.api.openBallMenu();
+    if (dir && hoverBall) { menuOpen = true; showBallMenu(dir); }
+  }, 260);
+});
+
+document.body.addEventListener('mouseleave', () => {
+  hoverBall = false;
+  clearTimeout(menuTimer);
+  if (menuOpen) {
+    menuOpen = false;
+    window.api.closeBallMenu();
+    hideBallMenu();
+  }
+});
+
+// ===== 悬浮球：单击展开 / 按住拖动移动 =====
 let dragging = false, moved = false, sx = 0, sy = 0;
 
 ballEl.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
+  if (menuOpen) return; // 菜单弹出时点击交给 mouseup 展开
   dragging = true;
   moved = false;
   sx = e.screenX;
@@ -67,7 +112,11 @@ window.addEventListener('mousemove', (e) => {
   }
 });
 
-window.addEventListener('mouseup', async () => {
+window.addEventListener('mouseup', async (e) => {
+  if (menuOpen) {
+    if (e.target === ballEl || ballEl.contains(e.target)) await openPanel();
+    return;
+  }
   if (!dragging) return;
   dragging = false;
   if (moved) {
@@ -75,26 +124,39 @@ window.addEventListener('mouseup', async () => {
     const pos = await window.api.getBallPos();
     if (Array.isArray(pos)) localStorage.setItem('ball.pos', JSON.stringify(pos));
   } else {
-    const mode = await window.api.toggleMode();
-    applyMode(mode);
+    await openPanel();
   }
 });
 
-// 球上右键菜单（展开 / 退出）
+// 球上右键菜单（展开 / 隐藏 / 开机自启 / 退出）
 ballEl.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   window.api.ballContextMenu();
 });
 
-// 菜单触发的模式变化（主进程右键菜单）
+// 菜单触发的模式变化（主进程托盘/快捷键）
 window.api.onModeChanged((m) => applyMode(m));
+
+// ===== hover 菜单按钮 =====
+document.querySelectorAll('[data-quick]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const q = btn.dataset.quick;
+    if (q === 'hide') {
+      menuOpen = false;
+      hideBallMenu();
+      await window.api.hide();
+    } else {
+      await openPanel(q);
+    }
+  });
+});
 
 // ===== 窗口按钮 =====
 $('#btn-collapse').addEventListener('click', async () => {
   const mode = await window.api.toggleMode();
   applyMode(mode);
 });
-$('#btn-close').addEventListener('click', () => window.api.close());
+$('#btn-close').addEventListener('click', () => window.api.hide());
 $('#btn-pin').addEventListener('click', async () => {
   const pinned = await window.api.toggleOnTop();
   $('#btn-pin').classList.toggle('pinned', !!pinned);

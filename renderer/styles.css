@@ -25,51 +25,95 @@ html, body {
 
 body { display: flex; flex-direction: column; }
 
-/* ===================== 悬浮球 ===================== */
+/* ===================== 悬浮球 + hover 快捷菜单 ===================== */
 .ball-wrap {
   width: 100vw;
   height: 100vh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  animation: float 3.4s ease-in-out infinite;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 6px;
 }
+.ball-wrap.down { flex-direction: column-reverse; }
+
+.ball-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(18px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 16px 40px rgba(31, 35, 40, 0.28);
+  animation: menu-in 0.16s ease;
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.bmenu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  padding: 0 14px;
+  min-width: 104px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+.bmenu-item svg { width: 18px; height: 18px; color: var(--accent); flex-shrink: 0; }
+.bmenu-item:hover { background: var(--accent-soft); transform: translateX(2px); }
+.bmenu-item.bmenu-danger svg { color: var(--danger); }
+.bmenu-item.bmenu-danger:hover { background: #fdecec; }
+
 .ball {
   position: relative;
   width: 56px;
   height: 56px;
   border-radius: 50%;
   background: linear-gradient(150deg, #a5a5f5 0%, #6f6fe0 45%, #4f4fd2 100%);
-  box-shadow:
-    0 10px 28px rgba(91, 91, 214, 0.5),
-    0 0 0 7px rgba(120, 120, 230, 0.14),
-    inset 0 2px 3px rgba(255, 255, 255, 0.6),
-    inset 0 -5px 10px rgba(20, 20, 80, 0.28);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   user-select: none;
   color: #fff;
-  transition: transform 0.16s ease, box-shadow 0.2s ease;
+  transition: transform 0.16s ease;
+  animation: breath 3.2s ease-in-out infinite;
 }
-.ball:hover {
-  transform: scale(1.07);
-  box-shadow:
-    0 12px 34px rgba(91, 91, 214, 0.6),
-    0 0 0 11px rgba(120, 120, 230, 0.2),
-    inset 0 2px 3px rgba(255, 255, 255, 0.6),
-    inset 0 -5px 10px rgba(20, 20, 80, 0.28);
-}
+.ball:hover { transform: scale(1.07); }
 .ball:active { transform: scale(0.93); }
 .ball-icon {
   width: 25px;
   height: 25px;
   filter: drop-shadow(0 1px 2px rgba(20, 20, 80, 0.3));
 }
-@keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-5px); }
+@keyframes breath {
+  0%, 100% {
+    box-shadow:
+      0 10px 28px rgba(91, 91, 214, 0.5),
+      0 0 0 7px rgba(120, 120, 230, 0.14),
+      inset 0 2px 3px rgba(255, 255, 255, 0.6),
+      inset 0 -5px 10px rgba(20, 20, 80, 0.28);
+  }
+  50% {
+    box-shadow:
+      0 12px 34px rgba(91, 91, 214, 0.62),
+      0 0 0 11px rgba(120, 120, 230, 0.2),
+      inset 0 2px 3px rgba(255, 255, 255, 0.6),
+      inset 0 -5px 10px rgba(20, 20, 80, 0.28);
+  }
 }
 
 /* ===================== 玻璃面板 ===================== */

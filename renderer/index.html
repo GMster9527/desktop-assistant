@@ -9,8 +9,30 @@
 </head>
 <body>
 
-  <!-- 悬浮球 -->
-  <div id="ball" class="ball-wrap">
+  <!-- 悬浮球 + hover 快捷菜单 -->
+  <div id="ball" class="ball-wrap up">
+    <div class="ball-menu" id="ball-menu" hidden>
+      <button class="bmenu-item" data-quick="stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-6M11 20V4M17 20v-9"/><path d="M3 20h18"/></svg>
+        <span>统计</span>
+      </button>
+      <button class="bmenu-item" data-quick="snippets">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
+        <span>文案</span>
+      </button>
+      <button class="bmenu-item" data-quick="links">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18M12 3c-2.6 2.7-2.6 15.3 0 18"/></svg>
+        <span>网页</span>
+      </button>
+      <button class="bmenu-item" data-quick="memos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M8 11l3 3 5-6"/></svg>
+        <span>备忘</span>
+      </button>
+      <button class="bmenu-item bmenu-danger" data-quick="hide">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v11"/><path d="M2 20h20"/><path d="M8 8h8"/></svg>
+        <span>后台</span>
+      </button>
+    </div>
     <div class="ball">
       <svg class="ball-icon" viewBox="0 0 24 24" fill="currentColor">
         <path d="M12 2.6l2.1 6.6 6.8.4-5.3 4.3 1.7 6.6L12 17.4l-5.3 3.1 1.7-6.6-5.3-4.3 6.8-.4z"/>
@@ -36,7 +58,7 @@
           <button class="pbtn" id="btn-collapse" title="收起成球">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>
           </button>
-          <button class="pbtn pbtn-close" id="btn-close" title="退出">
+          <button class="pbtn pbtn-close" id="btn-close" title="隐藏到托盘后台运行">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
