@@ -49,6 +49,8 @@ body { display: flex; flex-direction: column; }
   border-radius: 8px; cursor: pointer;
 }
 .win-btn:hover { background: #eef0f3; color: var(--text); }
+.win-btn.pinned { background: #eeeefb; color: var(--accent-2); }
+.win-btn svg { display: block; margin: auto; }
 .win-close:hover { background: var(--danger); color: #fff; }
 
 /* —— 标签页 —— */

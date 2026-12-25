@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld('api', {
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
   openUrl: (url) => ipcRenderer.invoke('open-url', url),
   minimize: () => ipcRenderer.invoke('window-minimize'),
-  close: () => ipcRenderer.invoke('window-close')
+  close: () => ipcRenderer.invoke('window-close'),
+  toggleOnTop: () => ipcRenderer.invoke('window-toggle-ontop')
 });

@@ -36,6 +36,10 @@ function toast(msg) {
 // ===== 窗口按钮 =====
 $('#btn-min').addEventListener('click', () => window.api.minimize());
 $('#btn-close').addEventListener('click', () => window.api.close());
+$('#btn-pin').addEventListener('click', async () => {
+  const pinned = await window.api.toggleOnTop();
+  $('#btn-pin').classList.toggle('pinned', !!pinned);
+});
 
 // ===== 标签页切换 =====
 document.querySelectorAll('.tab').forEach((tab) => {

@@ -12,7 +12,7 @@ function createWindow() {
     minHeight: 620,
     frame: false,           // 无边框（自绘标题栏）
     resizable: true,
-    alwaysOnTop: true,      // 常驻置顶
+    alwaysOnTop: false,     // 默认不置顶；可点右上角图钉手动置顶
     backgroundColor: '#f4f5f7',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -48,6 +48,13 @@ ipcMain.handle('window-minimize', () => {
 
 ipcMain.handle('window-close', () => {
   app.quit();
+});
+
+ipcMain.handle('window-toggle-ontop', () => {
+  if (!mainWindow) return false;
+  const next = !mainWindow.isAlwaysOnTop();
+  mainWindow.setAlwaysOnTop(next);
+  return next;
 });
 
 app.whenReady().then(() => {
