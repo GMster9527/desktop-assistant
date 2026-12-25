@@ -2,6 +2,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  openERP: () => ipcRenderer.invoke('erp-open'),
+  erpCommand: ({ kind, id, status }) => ipcRenderer.send('erp-command', { kind, id, status }),
+  onERP: cb => ipcRenderer.on('erp-event', (_event, data) => cb(data)),
   getBaiduStatus: () => ipcRenderer.invoke('baidu-status'),
   saveBaiduSettings: ({ appid, secret }) => ipcRenderer.invoke('baidu-save', { appid, secret }),
   clearBaiduSettings: () => ipcRenderer.invoke('baidu-clear'),

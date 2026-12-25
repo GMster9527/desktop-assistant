@@ -1,14 +1,15 @@
 {
   "name": "desktop-assistant",
-  "version": "0.3.1",
-  "description": "黑洞悬浮球、月度需求统计与进度卡片、常用文案、网页、备忘和百度中英实时翻译",
+  "version": "0.4.0",
+  "description": "黑洞助理 · 锐酷 ERP 个人设计任务、月度需求统计、星空悬浮球与百度实时翻译",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "preview": "node scripts/make-preview.cjs",
     "test": "electron tests/smoke.cjs",
     "dist": "electron-builder --win nsis",
-    "test:translation": "node --test tests/baidu.test.cjs tests/baidu-settings.test.cjs tests/realtime.test.cjs"
+    "test:translation": "node --test tests/baidu.test.cjs tests/baidu-settings.test.cjs tests/realtime.test.cjs",
+    "test:erp": "node --test tests/erp-window.test.cjs && electron tests/erp-window.test.cjs && electron tests/erp-reader.cjs && electron tests/erp-panel.cjs"
   },
   "author": "GMster9527",
   "license": "MIT",
@@ -18,13 +19,14 @@
   },
   "build": {
     "appId": "com.ruiku.desktop-assistant",
-    "productName": "桌面私人助理",
+    "productName": "黑洞助理",
     "directories": {
       "output": "dist"
     },
     "files": [
       "main.js",
       "preload.js",
+      "erp-window.js",
       "baidu.js",
       "baidu-settings.js",
       "renderer/**/*",
@@ -40,6 +42,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
-    }
+    },
+    "artifactName": "BlackHoleAssistant-Setup-${version}-${arch}.${ext}"
   }
 }

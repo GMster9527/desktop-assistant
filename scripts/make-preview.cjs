@@ -177,6 +177,10 @@ function desktop(sample) {
   function showExample() {
     clearTimeout(autoShow)
     if (modal.open) closeModal()
+    if (!location.hash || ['#tasks','#levels','#webdata'].includes(location.hash)) {
+      openPanel(location.hash.slice(1)||'tasks')
+      return
+    }
     if (location.hash==='#translate') { openPanel('translate'); return }
     if (location.hash==='#styles'||location.hash==='#stats') {
       openPanel('stats')
@@ -208,7 +212,7 @@ function desktop(sample) {
 const style = fs.readFileSync(path.join(__dirname,'preview.css'),'utf8')
 const header = `<body>
   <div id="demo" aria-label="悬浮球预览">
-    <div id="demo-copy"><img src="../assets/lens.png" alt=""><strong>桌面私人助理</strong></div>
+    <div id="demo-copy"><img src="../assets/lens.png" alt=""><strong>黑洞助理</strong></div>
     <div id="demo-actions">
       <button id="demo-menu" aria-controls="ball-menu"><svg class="icon" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 4v6h6"/></svg>重播动画</button>
       <button id="demo-toggle">打开面板</button>
@@ -224,15 +228,21 @@ const instructions = `</div>
     <span><svg class="icon" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>点击黑洞打开面板</span>
   </template>`
 const script = 'const tempStore = (' + desktop.toString() + ')(' + JSON.stringify(data) + '); if(!tempStore.persistent)document.getElementById("save-state").textContent="本次预览临时保存";'
+function rendererCode(f) {
+  if (f === 'erp-native.js') return read('renderer/erp-reader.js')+'\n'+read('scripts/erp-browser.js')
+  return read('renderer/'+f).replaceAll('localStorage','tempStore').replaceAll('仅保存在本机','需求数据存于本浏览器，其他内容为临时预览')
+}
 const html = code
   .replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
-  .replace(/<title>.*?<\/title>/, '<title>黑洞悬浮球 · 桌面私人助理</title>')
-  .replace('<link rel="stylesheet" href="styles.css">', () => '<style>'+read('renderer/styles.css')+style+'</style>')
+  .replace(/<title>.*?<\/title>/, '<title>黑洞助理 · 星空工作台</title>')
+  .replace(/<link rel="stylesheet" href="([\w-]+\.css)">/g, (_,f) => '<style>'+read('renderer/'+f)+'</style>')
+  .replace('</head>', () => '<style>'+style+'</style></head>')
   .replace('<body>', header)
   .replace('仅保存在本机', '需求数据存于本浏览器，其他内容为临时预览')
   .replace('<script src="icons.js">', () => instructions+'<script>'+script+'</script><script src="icons.js">')
-  .replace(/<script src="([\w-]+\.js)"><\/script>/g, (_,f) => '<script>'+read('renderer/'+f).replaceAll('localStorage','tempStore').replaceAll('仅保存在本机','需求数据存于本浏览器，其他内容为临时预览')+'</script>')
+  .replace(/<script src="([\w-]+\.js)"><\/script>/g, (_,f) => '<script>'+rendererCode(f)+'</script>')
   .replace(/\.\.\/assets\/([\w-]+\.svg)/g, (_,f) => 'data:image/svg+xml;base64,'+Buffer.from(read('assets/'+f)).toString('base64'))
+  .replaceAll('../assets/saturn.webp','data:image/webp;base64,'+fs.readFileSync(path.join(root,'assets/saturn.webp')).toString('base64'))
   .replaceAll('../assets/lens.png','data:image/png;base64,'+fs.readFileSync(path.join(__dirname,'../assets/lens.png')).toString('base64'))
 if (/<script[^>]*\bsrc=|\.\.\/assets\/|<link rel="stylesheet"/.test(html)) throw Error('预览还有未嵌入的资源或本地持久化调用')
 const out = path.join(root, 'dist', 'preview.html')

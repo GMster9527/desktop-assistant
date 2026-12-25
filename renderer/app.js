@@ -3,16 +3,16 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => crypto.randomUUID();
 const bridge = window.api;
-const modules = { stats: '需求统计', snippets: '常用文案', links: '常用网页', memos: '随手备忘', translate:'中英翻译' };
+const modules = { tasks:'需求任务', levels:'等级明细', webdata:'导入需求', stats: '需求统计', snippets: '常用文案', links: '常用网页', memos: '随手备忘', translate:'中英翻译' };
 const defaults = {
-  'stats.scene': 'peak', 'translate.online': false,
+  'stats.scene': 'saturn', 'translate.online': false,
   'stats.config': [
     { type: '常规视频', score: 0.65 },
     { type: '宠物视频', score: 2 },
     { type: '活动视频', score: 7.2 }
   ],
   'stats.goals': {}, 'stats.operators': [], 'stats.rows': [], 'stats.goal': 0, 'stats.estimate': '',
-  snippets: [], links: [], memos: [], 'ball.pos': null, theme: 'light'
+  snippets: [], links: [], memos: [], 'ball.pos': null, theme: 'dark'
 };
 
 // 异常数据禁止用默认值覆盖。可通过经过校验的备份恢复。
@@ -130,14 +130,20 @@ $('#btn-theme').onclick = () => {
 // 模块、快捷菜单共用名称与图标
 let current = 'stats';
 const menu = $('#ball-menu');
-$('#tabs').innerHTML = Object.entries(modules).map(([key, title]) =>
-  `<button class="ptab" data-tab="${key}" aria-pressed="${key === current}">${icon(key)}${title}</button>`
-).join('');
-const shortcuts = { translate:'中英翻译', stats:'需求统计', links:'常用网页',
-                    hide:'隐藏到托盘', memos:'随手备忘', snippets:'常用文案' };
+const groups=[
+ ['工作台',['stats','tasks']],
+ ['快捷工具',['snippets','links','memos','translate']]
+];
+$('#tabs').innerHTML=groups.map(([title,keys])=>
+ `<div class="nav-group" role="group" aria-label="${title}"><span class="section-label">${title}</span>`+
+ keys.map(key=>`<button class="ptab" data-tab="${key}" title="${modules[key]}" aria-pressed="${key===current}"><span class="nav-glyph">${orbitGlyph(key==='tasks'?'webdata':key)}</span><span>${modules[key]}</span></button>`).join('')+'</div>').join('');
+$('#ball-button').innerHTML=vortex()+'<span class="debris" aria-hidden="true">'+Array.from({length:13},(_,i)=>`<i style="--phase:${-i*1.87}s;--pace:${4+i%4*1.36}s;--dist:${27+i%5*1.9}px"></i>`).join('')+'</span>';
+$('#brand-mark').innerHTML=vortex();
+$('#honor').onclick=()=>switchTab('levels');
+const shortcuts={stats:'需求统计',tasks:'需求任务',translate:'中英翻译',memos:'随手备忘',links:'常用网页',snippets:'常用文案'};
 menu.innerHTML = Object.entries(shortcuts).map(([key, title]) =>
   `<button type="button" data-quick="${key}" aria-label="${title}">
-    <span class="flight"><span class="glyph">${orbitGlyph(key)}</span><span class="orbit-label">${title}</span></span>
+    <span class="flight"><span class="glyph">${orbitGlyph(key==="tasks"?"webdata":key)}</span><span class="orbit-label">${title}</span></span>
   </button>`
 ).join('');
 const buttons = Array.from(menu.querySelectorAll('[data-quick]'));
@@ -158,7 +164,7 @@ function fly(inward = false){
     return {transform:style.transform,opacity:style.opacity};
   });
   stopFlights();
-  if (calm.matches) return;
+  if (calm.matches||document.body.classList.contains('still')) return;
   const make=(el, frames, duration, delay=0)=>{
     const anim=el.animate(frames, {duration,delay,fill:'both',easing:'linear'});
     flights.push(anim);
@@ -199,12 +205,26 @@ function fly(inward = false){
 
 
 function switchTab(key) {
+  if(!Object.hasOwn(modules,key))return;
   current = key;
-  document.querySelectorAll('.ptab').forEach(tab => tab.setAttribute('aria-pressed', tab.dataset.tab === key));
+  $('#webdata').hidden=key!=='webdata';
+  $('#levels').hidden=key!=='levels';
+  $('#tasks').hidden=key!=='tasks';
+  $('#panel').dataset.page=key;
+  $('#page-title').textContent=modules[key];
+  $('#honor').setAttribute('aria-pressed',key==='levels');
+  $('#back-tasks').hidden=key!=='webdata';
+  $('#back-tasks').onclick=()=>switchTab('tasks');
+  $('.month-switch').hidden=!['stats','levels'].includes(key);
+  $('main').scrollTop=0;
+  if(key==='levels')renderRanks();
+  if(key==='tasks')renderTaskList();
+  document.querySelectorAll('.ptab').forEach(tab => tab.setAttribute('aria-pressed', tab.dataset.tab === (key==='webdata'?'tasks':key)));
   $('#view-stats').hidden = key !== 'stats';
   $('#collection').hidden = !collections[key];
   $('#view-translate').hidden = key !== 'translate';
   $('#panel').classList.toggle('translating', key === 'translate');
+  if(key==='stats')$('#stats-table-wrap').scrollLeft=0;
   if (key === 'translate') requestAnimationFrame(() => $('#source-text').focus({preventScroll:true}));
   if (collections[key]) {
     $('#query-list').value = '';
@@ -236,6 +256,7 @@ function resetMenu(shrink = true) {
   stopFlights();
   if (shrink && (opening || !menu.hidden)) bridge.closeBallMenu();
   opening = false;
+  delete wrap.dataset.hover;
   menu.hidden = true;
   ball.setAttribute('aria-expanded', 'false');
   wrap.classList.remove('radial');
@@ -461,10 +482,7 @@ function openPanel(tab) {
 }
 menu.onclick = event => {
   const key = event.target.closest('[data-quick]')?.dataset.quick;
-  if (key === 'hide') {
-    resetMenu();
-    bridge.hide();
-  } else if (key) openPanel(key);
+  if (key) openPanel(key);
 };
 
 $('#btn-collapse').onclick = async () => applyMode(await bridge.toggleMode());
@@ -484,6 +502,7 @@ document.addEventListener('keydown', event => {
     if (event.key === 'Escape') resetMenu();
     return;
   }
+  if (current==='tasks'||current==='levels'||current==='webdata') {if(event.key==='Escape')switchTab(current==='webdata'?'tasks':'stats');return;}
   if (current === 'translate') {
     if (event.key === 'Escape') $('#btn-close').click();
     return;

@@ -14,7 +14,7 @@ function renderCollection() {
   const visible = list.filter(item => [item.name, item.title, item.content, item.url, item.time]
     .some(field => field?.toLowerCase().includes(query)));
   visible.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
-  $('#collection-heading').innerHTML = `${modules[current]}<span class="count">${visible.length}</span>`;
+  $('#collection-heading').innerHTML = `${meta.name}列表<span class="count">${visible.length}</span>`;
   $('#add-item').innerHTML = icon('plus') + '添加' + meta.name;
   queryList.placeholder = '搜索' + meta.name;
   listBox.className = current;

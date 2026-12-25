@@ -1,0 +1,85 @@
+// Exercise the packaged preload and renderer. The fake IPC endpoint never opens an ERP site.
+const { app, BrowserWindow, ipcMain } = require('electron');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { setTimeout: wait } = require('node:timers/promises');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-panel-'));
+app.setPath('userData',dir);
+app.setPath('sessionData',dir);
+app.commandLine.appendSwitch('host-resolver-rules','MAP * ~NOTFOUND');
+app.once('quit',()=>{try { fs.rmSync(dir,{recursive:true,force:true}); } catch {} });
+const root = path.resolve(__dirname, '..');
+const keys = ['待提交','待审核','审核失败','审核通过','已作废','全部'];
+const counts = Object.fromEntries(keys.map((k,i)=>[k,[1,1,0,1,1,4][i]]));
+const names = ['需求编号','需求名称','需求发布人','任务类型','需求发布时间','需求明细数','审核状态','进展状态'];
+const rows = keys.slice(0,5).filter(k=>counts[k]).map((k,i)=>
+  ['TASK0'+i,'方案'+i,'发布人'+k,'常规视频（条）','2026-12-25','当前任务数：8',k,'进行中']);
+const requests = [];
+let slow = false, fail = false;
+ipcMain.handle('erp-open',()=>({ok:true}));
+ipcMain.handle('baidu-status',()=>({configured:false}));
+ipcMain.on('erp-command',(event, {kind,id,status})=>{
+  const send = (k,params={})=>event.sender.send('erp-event',{id,status,kind:k,...params});
+  if (kind==='stop') return send('bye');
+  if (kind==='cancel') return send('cancelled');
+  if (kind!=='read') return;
+  requests.push(status);
+  send('progress',{p:{pages:1,rows:1}});
+  if (fail) return send('failed',{message:'读取超时'});
+  const value={names,rows:rows.filter(r=>status==='全部'||r[6]===status),counts,complete:true};
+  setTimeout(()=>send('result',{value}),slow?800:35);
+});
+async function test(){
+ const win=new BrowserWindow({width:1166,height:802,frame:false,webPreferences:{sandbox:true,contextIsolation:true,preload:path.join(root,'preload.js')}});
+ const c=win.webContents,errors=[];
+ c.on('console-message',(_,level,msg)=>{if(level>=3)errors.push(msg)});
+ const ev=code=>c.executeJavaScript(code,true), hit=sel=>ev('document.querySelector('+JSON.stringify(sel)+').click()');
+ const until=async code=>{
+   for (let i=0;i<100;i++) {
+     if(await ev(code))return;
+     await wait(65);
+   }
+   throw Error(code+'\n'+errors.join('\n'));
+ };
+ await win.loadFile(path.join(root,'renderer/index.html'));
+ await ev('applyMode("panel")');
+ await until('$("#rk-first") && !$("#tasks").hidden');
+ assert.equal(await ev('rkCount("全部")'),null);
+ await hit('#task-fetch');
+ await until('!$("#rk-read-now").disabled');
+ await hit('#rk-read-now');
+ await until('!rk.job && rk.sets.size===6 && rkVisible().length===4');
+ assert.deepEqual(requests,keys);
+ for(const k of keys){
+   await hit('[data-rk-status="'+k+'"]');
+   await until('!rk.job && rk.active==='+JSON.stringify(k));
+   assert.equal(requests.at(-1),k);
+   assert.equal(await ev('rkVisible().length'),counts[k]);
+ }
+ assert.equal(await ev('readData("stats.rows").length'),0);
+ await hit('[data-rk-status="待提交"]');
+ await until('!rk.job && rkVisible()[0].publisher==="发布人待提交"');
+ fail=true;
+ await hit('[data-rk-status="待提交"]');
+ await until('!rk.job && rk.notice.includes("超时") && rkVisible().length===1');
+ fail=false;slow=true;
+ await hit('[data-rk-status="审核通过"]');
+ await until('!!rk.job && !!$("#rk-stop")');
+ await hit('#rk-stop');
+ await until('!rk.job && rk.notice.includes("停止")');
+ slow=false;
+ await hit('[data-rk-status="待审核"]');
+ await wait(980);
+ await until('!rk.job && rkVisible()[0].publisher==="发布人待审核"');
+ await hit('#task-import');
+ await until('current==="webdata" && $("#wd-tally").innerText.includes("可导入 1 条")');
+ assert.equal(await ev('readData("stats.rows").length'),0);
+ await hit('#back-tasks');
+ await hit('#rk-disconnect');
+ await until('!rk.connected && rk.sets.size===6');
+ assert.deepEqual(errors,[]);
+ console.log('PASS 六项批量与单项、空状态、发布人、失败保留、停止和迟到数据、核对、断开');
+}
+app.whenReady().then(test).then(()=>app.exit(0),e=>{console.error(e);app.exit(1)});

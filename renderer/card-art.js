@@ -1,6 +1,13 @@
 // 每幅插画都使用 538 × 190 的坐标系。路径 #route 用于进度动画和缩略图。
 // 只在这里放随应用发布的静态 SVG，不要插入用户录入的内容。
 const artByKey = {
+  saturn:`<image width="538" height="190" href="../assets/saturn.webp"/>
+  <g class="shimmer" fill="#fff"><path d="M124 87Q125 96 133 97Q125 98 124 107Q123 98 115 97Q123 96 124 87"/><circle cx="216" cy="28" r="1.4"/><circle cx="364" cy="10" r=".95"/></g>
+  <g class="meteor"><path d="M223 7L166 33" stroke="url(#starfall)" stroke-width="1.7"/><circle cx="166" cy="33" r="1.1" fill="white"/></g>
+  <defs><linearGradient id="starfall"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient></defs>
+  <path id="route" d="M72 141C151 170 220 179 292 173S428 151 492 83" fill="none" stroke="#b5bbff" stroke-opacity=".68" stroke-width="1.1" stroke-dasharray="3 5"/>
+  <path d="M492 70Q494 81 505 83Q494 85 492 96Q490 85 479 83Q490 81 492 70" fill="#fff6cc" opacity=".8"/>`,
+
   peak: `
     <defs>
       <linearGradient id="horizon" x2=".26" y2="1">

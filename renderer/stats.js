@@ -251,6 +251,7 @@ function renderTotals(allRows, prices) {
   const display = reached ? Math.max(100, Math.round(percent * 10) / 10) : Math.min(99.9,Math.round(percent * 10) / 10);
   $('#completion').textContent = display + '%';
   $('.climb-meta').dataset.remaining = reached ? '目标已达成' : '还差 '+(fmt(gap)==='0'?'<0.01':fmt(gap))+' 分';
+  rankUpdate(score,target,percent);
   hike(reached ? 1 : Math.min(.999,percent / 100));
   if (reached) {
     footer.innerHTML = `<span class="success">${icon('checkCircle')}本月目标已达成</span>

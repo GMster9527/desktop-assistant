@@ -57,7 +57,7 @@ async function check(win) {
   await until(ball, '启动悬浮球');
   assert.equal(await read('typeof require'), 'undefined');
   assert.equal(await read('typeof window.api.showPanel'), 'function');
-  assert.equal(await read('document.querySelector("#ball-button img").naturalWidth > 0'), true);
+  assert.equal(await read('!!document.querySelector("#ball-button .vortex")'), true);
   const origin = await read('window.api.getBallPos()');
   assert.ok(win.isAlwaysOnTop(), '悬浮球应置顶');
   // 真实鼠标事件经过预加载桥，触发主进程展开窗口。
@@ -73,6 +73,10 @@ async function check(win) {
   await until(() => !win.isAlwaysOnTop(), '取消置顶');
   console.log('✓ 悬浮球启动、预加载桥、展开面板和置顶切换');
 
+  assert.ok(await visible('#tasks'));
+  assert.equal(await read('document.querySelectorAll("[data-rk-status]").length'), 6);
+  assert.equal(await read('document.querySelector(".rk-status strong").textContent'), '—');
+  await click('[data-tab=stats]');
   if (await visible('#clear-sample')) { await click('#clear-sample'); await submit(); }
   assert.equal((await rows()).length, 0, '需要使用独立测试数据');
   await click('#add-row');
@@ -87,7 +91,7 @@ async function check(win) {
 
   await click('#style-trigger');
   const themes = await read('Array.from(document.querySelectorAll("#modal [data-art]"), el => el.dataset.art)');
-  assert.equal(new Set(themes).size, 6);
+  assert.equal(new Set(themes).size, 7);
   for (const id of themes) {
     if (!(await visible('#modal'))) await click('#style-trigger');
     await click('[data-art="' + id + '"]');
@@ -97,10 +101,10 @@ async function check(win) {
     assert.ok(await read('document.querySelector("#climber").children.length > 0'));
   }
   await click('#btn-theme');
-  assert.equal(await read('document.documentElement.dataset.theme'), 'dark');
-  await click('#btn-theme');
   assert.equal(await read('document.documentElement.dataset.theme'), 'light');
-  console.log('✓ 计分、目标、明暗模式与六种进度样式', themes.join(', '));
+  await click('#btn-theme');
+  assert.equal(await read('document.documentElement.dataset.theme'), 'dark');
+  console.log('✓ 计分、目标、明暗模式与七种进度样式', themes.join(', '));
 
   await click('#operator-settings');
   await fill('#op-rows input', '测试甲');
@@ -145,13 +149,15 @@ async function check(win) {
   shortcut();
   await until(ball, '快捷键收起');
   wc.sendInputEvent({ type: 'mouseMove', x: center[0], y: center[1] });
-  await until(() => visible('[data-quick=hide]'), '悬停展开快捷菜单');
+  await until(() => visible('[data-quick=tasks]'), '悬停展开快捷菜单');
   await pause(650);
   const rect = await read('document.querySelector("#ball-button").getBoundingClientRect().toJSON()');
   const [x,y] = win.getPosition();
   assert.ok(Math.abs(x + rect.x + rect.width/2 - origin[0] - 32) < 2, '悬浮球横向锚点');
   assert.ok(Math.abs(y + rect.y + rect.height/2 - origin[1] - 32) < 2, '悬浮球纵向锚点');
-  await click('[data-quick=hide]');
+  await click('[data-quick=tasks]');
+  await until(() => visible('#tasks'), '通过菜单进入需求任务');
+  await read('window.api.hide()');
   await until(() => !win.isVisible(), '隐藏到托盘');
   assert.equal(win.isDestroyed(), false);
   tray.emit('click');

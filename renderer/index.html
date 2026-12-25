@@ -4,21 +4,42 @@
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>桌面私人助理</title>
+  <title>黑洞助理</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="webdata.css">
+  <link rel="stylesheet" href="tasks.css">
 </head>
 <body>
   <div id="ball">
     <nav id="ball-menu" aria-label="快捷菜单" hidden></nav>
     <button class="ball" id="ball-button" aria-expanded="false" aria-controls="ball-menu" aria-label="黑洞悬浮球，点击打开面板，悬停或按方向键展开快捷菜单，按住拖动">
-      <img src="../assets/lens.png" width="56" height="56" alt="" draggable="false">
     </button>
   </div>
 
   <div id="panel" hidden>
+    <aside id="rail">
+       <h1><button id="brand-mark" title="展开悬浮球" aria-label="展开悬浮球"></button><span>黑洞助理</span></h1>
+       <nav id="tabs" aria-label="功能导航"></nav>
+       <button id="honor" data-tab="levels" aria-pressed="false">
+         <span id="honor-icon"></span>
+         <span class="honor-detail"><span id="honor-title"></span><span id="honor-note"></span></span>
+         <span id="honor-track" class="level-track"><i></i></span>
+         <span class="honor-link">等级明细 <span data-icon="right"></span></span>
+       </button>
+    </aside>
     <header class="titlebar">
-      <h1><img src="../assets/lens.png" alt="" draggable="false">桌面私人助理</h1>
+      <div class="page-name"><button id="back-tasks" hidden>需求任务</button><h2 id="page-title">需求统计</h2>
+            <div class="month-switch">
+              <button id="prev-month" aria-label="上个月" title="上个月"><span data-icon="right"></span></button>
+              <button id="choose-month" title="选择月份" aria-haspopup="dialog"><span id="month-name"></span><span data-icon="down"></span></button>
+              <button id="next-month" aria-label="下个月" title="下个月"><span data-icon="right"></span></button>
+              <button id="this-month" hidden>本月</button>
+            </div>
+</div>
       <div class="tools">
+        <button id="btn-orbit" title="收起面板并展开悬浮菜单"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.8"/><path d="M5 10C-5 20 10 17 17 13S23 5 18 7"/><path d="M17 3h4m-2-2v4"/></svg>悬浮球</button>
+        <span class="divider"></span>
         <button id="btn-backup" data-icon="database" title="数据备份与恢复"></button>
         <button id="btn-theme" data-icon="moon" title="切换深色模式"></button>
         <span class="divider"></span>
@@ -27,7 +48,6 @@
         <button id="btn-close" data-icon="close" title="关闭面板，保留悬浮球"></button>
       </div>
     </header>
-    <nav id="tabs" aria-label="功能导航"></nav>
 
     <main>
       <section id="view-stats" class="view" aria-label="需求统计">
@@ -36,17 +56,12 @@
             <svg id="hike" viewBox="0 0 538 190" preserveAspectRatio="none" fill="none"></svg>
           </div>
           <div class="ascent-data">
-            <div class="month-switch">
-              <button id="prev-month" aria-label="上个月" title="上个月"><span data-icon="right"></span></button>
-              <button id="choose-month" title="选择月份" aria-haspopup="dialog"><span id="month-name"></span><span data-icon="down"></span></button>
-              <button id="next-month" aria-label="下个月" title="下个月"><span data-icon="right"></span></button>
-              <button id="this-month" hidden>本月</button>
-            </div>
+            <span class="month-caption">月度得分</span>
             <div class="scoreline">
               <strong id="total-score" aria-label="当月得分"></strong>
               <button id="goal-action" title="修改当月目标" aria-label="修改当月目标"><span id="target-label"></span><span data-icon="edit"></span></button>
             </div>
-            <div class="climb-meta"><span>达成率 <b id="completion"></b></span><i></i><span>需求量 <b id="total-qty"></b> 条</span></div>
+            <div id="month-bar"><i></i></div><div class="climb-meta"><span>达成率 <b id="completion"></b></span><i></i><span>需求量 <b id="total-qty"></b> 条</span></div>
           </div>
           <div class="peak-badge" hidden><span data-icon="checkCircle"></span><span id="win-label">已登顶</span></div>
           <button id="style-trigger" aria-label="换样式" aria-haspopup="dialog" type="button">
@@ -57,6 +72,7 @@
           <h2>需求明细<span id="record-count" class="count"></span></h2>
           <div class="tools">
             <button id="find-stats" data-icon="search" title="查找记录 (Ctrl+F)" aria-expanded="false"></button>
+            <button class="btn secondary" id="import-demand" title="从锐酷 ERP 导入需求" data-icon="upload">导入</button>
             <button class="btn secondary" id="operator-settings" data-icon="team" title="设置运营名单">运营名单</button>
             <button id="stats-settings" class="btn secondary" data-icon="sliders">计分设置</button>
             <button id="add-row" class="btn primary" data-icon="plus">新增需求</button>
@@ -134,16 +150,20 @@
         <p class="translate-note" id="translate-notice">本地模式下原文不会上传。可在「百度设置」中启用联网实时翻译。</p>
       </section>
 
+      <section id="webdata" class="page" aria-label="导入需求" hidden></section>
+      <section id="levels" class="page" aria-label="等级明细" hidden></section>
+      <section id="tasks" class="page" aria-label="需求任务" hidden></section>
     </main>
     <footer>
       <span id="save-state" data-icon="checkCircle">仅保存在本机</span>
       <button id="clear-sample" hidden>清除示例需求</button>
-      <div><span>新建 <kbd>Ctrl N</kbd></span><span>查找 <kbd>Ctrl F</kbd></span><span>展开 / 收起 <kbd>Ctrl Alt A</kbd></span></div>
+      <div><span>新建 <kbd>Ctrl N</kbd></span><span>查找 <kbd>Ctrl F</kbd></span></div>
     </footer>
   </div>
 
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="toast" role="status" hidden></div>
+
 
   <script src="icons.js"></script>
   <script src="symbols.js"></script>
@@ -154,8 +174,13 @@
   <script src="calendar.js"></script>
   <script src="card-art.js"></script>
   <script src="progress.js"></script>
+  <script src="levels.js"></script>
   <script src="stats.js"></script>
   <script src="collections.js"></script>
   <script src="backup.js"></script>
+  <script src="webdata.js"></script>
+  <script src="tasks.js"></script>
+  <script src="erp-native.js"></script>
+  <script src="workspace.js"></script>
 </body>
 </html>

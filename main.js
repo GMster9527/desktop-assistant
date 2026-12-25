@@ -1,6 +1,7 @@
 // 主进程：悬浮球 + 面板 + 系统托盘（后台运行）+ 快捷菜单 + 开机自启
-const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut, safeStorage, session } = require('electron');
 const path = require('path');
+const { registerERP } = require('./erp-window');
 const { pathToFileURL } = require('node:url');
 const { createBaiduTranslator } = require('./baidu');
 const { createBaiduSettings } = require('./baidu-settings');
@@ -15,7 +16,7 @@ let quitting = false;
 let openAtLogin = false;
 
 const BALL = 64;
-const PANEL = { w: 936, h: 838 }; // 面板内容为 922×824，外侧各留 7px
+const PANEL = { w: 1166, h: 802 }; // 1152 × 788，外侧留 7px 透明边缘
 const MENU_SIZE = 368;
 const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
 const iconPath = (name) => path.join(__dirname, 'assets', name);
@@ -100,6 +101,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
 
+  let erp;
   function createWindow() {
     const wa = screen.getPrimaryDisplay().workArea;
     mainWindow = new BrowserWindow({
@@ -116,7 +118,8 @@ if (!app.requestSingleInstanceLock()) {
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
         contextIsolation: true,
-        nodeIntegration: false
+        nodeIntegration: false,
+        sandbox: true
       }
     });
 
@@ -229,16 +232,16 @@ if (!app.requestSingleInstanceLock()) {
   function createTray() {
     const img = nativeImage.createFromPath(iconPath('tray.png')).resize({ width: 16, height: 16 });
     tray = new Tray(img);
-    tray.setToolTip('桌面私人助理');
+    tray.setToolTip('黑洞助理');
     tray.on('click', () => showPanel());
     tray.on('right-click', () => tray.popUpContextMenu(buildContextMenu()));
   }
 
   // —— 剪贴板 / 打开网址 / 窗口控制 ——
-  ipcMain.handle('copy-text', (e, text) => { clipboard.writeText(String(text ?? '')); return true; });
+  ipcMain.handle('copy-text', (e, text) => { if (!fromAssistant(e)) return false; clipboard.writeText(String(text ?? '')); return true; });
 
   ipcMain.handle('open-url', async (e, url) => {
-    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    if (fromAssistant(e) && typeof url === 'string' && /^https?:\/\//i.test(url)) {
       await shell.openExternal(url);
       return true;
     }
@@ -333,6 +336,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    erp = registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWindow: () => mainWindow });
     preferences = createBaiduSettings({ safeStorage, directory: app.getPath('userData') });
     openAtLogin = app.getLoginItemSettings().openAtLogin;
     createWindow();
@@ -347,6 +351,7 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
 
+  app.on('before-quit', () => { quitting = true; erp?.dispose(); });
   app.on('will-quit', () => { stopTranslation(); globalShortcut.unregisterAll(); });
 
   app.on('window-all-closed', () => {

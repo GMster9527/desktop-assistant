@@ -1,5 +1,6 @@
-// 六种进度卡共用月份、统计数据和计分规则，唯一偏好是当前样式。
+// 七种进度卡共用月份、统计数据和计分规则，唯一偏好是当前样式。
 const journeys = [
+  {id:'saturn',name:'星环之旅',left:'#252454',edge:'#1d1c43',win:'目标达成',color:'#fff0b6',width:1.9,node:'#444485',pin:`<circle class="locator" r="13" fill="#ffe89d" opacity=".4"/><circle r="7" fill="white" stroke="#ffc78f" stroke-width="1.3"/><circle r="4.5" fill="#ffb665"/><circle cx="-1" cy="-1.5" r="1.8" fill="#fffed3"/>`},
   {id:'peak', name:'日出登峰', left:'#262984', edge:'#3336a8', win:'已登顶', color:'#ffce57', node:'#7471dd', pin:`<circle class="locator" r="14" fill="#fff095" opacity=".42"/><circle r="8.6" fill="#fff" stroke="#764d36" stroke-opacity=".22"/><circle r="5.5" fill="#ffae23"/><circle cx="-1.5" cy="-1.6" r="1.5" fill="#fff5bc"/>`},
   {id:'space', name:'星际漫游', left:'#28215a', edge:'#111438', win:'已抵达', color:'#82eeff', node:'#6360b2', pin:`
     <g stroke="#280f61" stroke-width="1.3" stroke-linejoin="round">

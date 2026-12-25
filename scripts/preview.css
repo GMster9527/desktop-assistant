@@ -21,7 +21,7 @@ body { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:aut
 #demo-hint span+span:before{content:'';width:1px;height:12px;background:#d6d8e5;margin-right:12px;}
 #demo-open {place-self:center;}
 #stage #panel {
- inset:50% auto auto 50%;width:min(922px,100% - 16px); height:min(824px,100% - 16px);
+ inset:50% auto auto 50%;width:min(1152px,100% - 16px); height:min(788px,100% - 16px);
  translate:-50% -50%;box-shadow:0 10px 44px #1f295114, 0 1px 3px #1f295106;
 }
 body:has(#panel:not([hidden])) #demo, body:has(#panel:not([hidden])) #demo-hint {display:none;}
@@ -56,3 +56,8 @@ body:has(#panel:not([hidden])) {grid-template-rows:minmax(0,1fr);}
  body {grid-template-rows:auto minmax(0,1fr);}
 }
 @media(max-width:345px){#demo-copy img{display:none;}}
+
+body:has(#panel:not([hidden])){background:#e5e6ef}
+[data-theme=dark] body:has(#panel:not([hidden])){background:#090a13}
+#panel:is([data-page=links],[data-page=memos],[data-page=snippets]) footer #save-state:not(.error){font-size:0}
+#panel:is([data-page=links],[data-page=memos],[data-page=snippets]) footer #save-state:not(.error):after{content:"当前页面临时预览，刷新后还原";font-size:12px}
