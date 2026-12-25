@@ -12,6 +12,9 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* 保证 hidden 属性真正隐藏（否则 .modal-mask 的 display:flex 会盖掉 hidden） */
+[hidden] { display: none !important; }
+
 html, body {
   height: 100%;
   font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
