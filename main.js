@@ -1,4 +1,4 @@
-// 主进程：悬浮球 + 玻璃面板 + 系统托盘（后台运行）+ 快捷菜单 + 开机自启
+// 主进程：悬浮球 + 面板 + 系统托盘（后台运行）+ 快捷菜单 + 开机自启
 const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut } = require('electron');
 const path = require('path');
 
@@ -12,11 +12,25 @@ let quitting = false;
 let openAtLogin = false;
 
 const BALL = 64;
-const PANEL = { w: 760, h: 800 };
-const MENU = { w: 140, itemH: 46, items: 5, gap: 6, pad: 12 };
-const MENU_H = MENU.pad * 2 + MENU.items * MENU.itemH + (MENU.items - 1) * MENU.gap;
+const PANEL = { w: 936, h: 838 }; // 面板内容为 922×824，外侧各留 7px
+const MENU_SIZE = 368;
 const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
 const iconPath = (name) => path.join(__dirname, 'assets', name);
+
+// 全部按 Electron 的屏幕坐标计算，副屏可以在主屏的左侧或上方。
+function ballWorkArea([x, y]) {
+  return screen.getDisplayNearestPoint({ x: x + BALL / 2, y: y + BALL / 2 }).workArea;
+}
+
+function fitBall(pos, snap = 0, wa = ballWorkArea(pos)) {
+  function fit(value, start, size) {
+    const end = start + Math.max(0, size - BALL);
+    if (value - start < snap) return start;
+    if (end - value < snap) return end;
+    return value;
+  }
+  return [fit(pos[0], wa.x, wa.width), fit(pos[1], wa.y, wa.height)];
+}
 
 // —— 单实例 ——
 if (!app.requestSingleInstanceLock()) {
@@ -44,42 +58,64 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
 
+    // 启动期间若托盘或快捷键已唤起面板，在页面就绪后补发一次当前模式。
+    mainWindow.webContents.on('did-finish-load', () => {
+      if (mode === 'panel') mainWindow?.webContents.send('mode-changed', mode);
+    });
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
     const x = wa.x + wa.width - BALL - 24;
     const y = wa.y + wa.height - BALL - 44;
     mainWindow.setPosition(x, y);
     ballPos = [x, y];
 
-    // 点 X / Alt+F4 不退出，隐藏到托盘后台运行
+    // 面板 X 由渲染层收起成球。Alt+F4 等原生关闭请求隐藏到托盘。
     mainWindow.on('close', (e) => {
       if (!quitting) {
         e.preventDefault();
-        mainWindow.hide();
+        hideToTray();
       }
     });
-    mainWindow.on('closed', () => { mainWindow = null; });
+    mainWindow.on('closed', () => { mainWindow = null; stopDrag(); });
+  }
+
+  function restoreBall() {
+    ballPos = fitBall(ballPos);
+    mainWindow.setBounds({ x: ballPos[0], y: ballPos[1], width: BALL, height: BALL });
+  }
+
+  function placePanel(wa, cx, cy) {
+    const width = Math.min(PANEL.w, wa.width - 24);
+    const height = Math.min(PANEL.h, wa.height - 24);
+    const x = clamp(Math.round(cx - width / 2), wa.x + 8, wa.x + wa.width - width - 8);
+    const y = clamp(Math.round(cy - height / 2), wa.y + 8, wa.y + wa.height - height - 8);
+    mainWindow.setBounds({ x, y, width, height });
+  }
+
+  // 拔掉显示器、调整分辨率或任务栏时，保留手动置顶状态和可见面板的位置。
+  function fitToDisplays() {
+    if (!mainWindow) return;
+    stopDrag();
+    if (mode === 'ball') {
+      restoreBall();
+      mainWindow.webContents.send('mode-changed', 'ball');
+    } else {
+      ballPos = fitBall(ballPos);
+      const b = mainWindow.getBounds();
+      placePanel(screen.getDisplayMatching(b).workArea, b.x + b.width / 2, b.y + b.height / 2);
+    }
   }
 
   function setMode(next) {
     if (!mainWindow) return mode;
-    const wa = screen.getPrimaryDisplay().workArea;
+    stopDrag();
 
     if (next === 'panel') {
-      const w = Math.min(PANEL.w, wa.width - 24);
-      const h = Math.min(PANEL.h, wa.height - 24);
-      const cx = (ballPos ? ballPos[0] : mainWindow.getPosition()[0]) + BALL / 2;
-      const cy = (ballPos ? ballPos[1] : mainWindow.getPosition()[1]) + BALL / 2;
-      let x = Math.round(cx - w / 2);
-      let y = Math.round(cy - h / 2);
-      x = clamp(x, wa.x + 8, wa.x + wa.width - w - 8);
-      y = clamp(y, wa.y + 8, wa.y + wa.height - h - 8);
-      mainWindow.setBounds({ x, y, width: w, height: h });
+      placePanel(ballWorkArea(ballPos), ballPos[0] + BALL / 2, ballPos[1] + BALL / 2);
       mainWindow.setAlwaysOnTop(false);
       mainWindow.setSkipTaskbar(false);
       mode = 'panel';
     } else {
-      const pos = ballPos || mainWindow.getPosition();
-      mainWindow.setBounds({ x: pos[0], y: pos[1], width: BALL, height: BALL });
+      restoreBall();
       mainWindow.setAlwaysOnTop(true);
       mainWindow.setSkipTaskbar(true);
       mode = 'ball';
@@ -95,7 +131,8 @@ if (!app.requestSingleInstanceLock()) {
   }
 
   function hideToTray() {
-    if (mainWindow) mainWindow.hide();
+    stopDrag();
+    mainWindow?.hide();
   }
 
   function togglePanel() {
@@ -148,6 +185,7 @@ if (!app.requestSingleInstanceLock()) {
 
   ipcMain.handle('window-toggle-ontop', () => {
     if (!mainWindow) return false;
+    if (mode === 'ball') return true;
     const next = !mainWindow.isAlwaysOnTop();
     mainWindow.setAlwaysOnTop(next);
     return next;
@@ -158,68 +196,67 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   // —— 悬浮球拖动（主进程跟随鼠标，含贴边吸附） ——
-  ipcMain.handle('ball-begin-drag', () => {
-    if (!mainWindow || mode !== 'ball') return;
-    const p = mainWindow.getPosition();
-    const c = screen.getCursorScreenPoint();
-    dragOffset = { x: c.x - p[0], y: c.y - p[1] };
+  function dragPosition(cur = screen.getCursorScreenPoint()) {
+    return [cur.x - dragOffset.x, cur.y - dragOffset.y];
+  }
+
+  function stopDrag() {
+    if (dragTimer === null) return;
     clearInterval(dragTimer);
+    dragTimer = null;
+    if (mainWindow) {
+      // 跨屏拖动按松开鼠标的显示器吸附，即使球心仍在另一侧。
+      const cursor = screen.getCursorScreenPoint();
+      ballPos = fitBall(dragPosition(cursor), 10, screen.getDisplayNearestPoint(cursor).workArea);
+      mainWindow.setPosition(...ballPos);
+    }
+    dragOffset = null;
+  }
+
+  ipcMain.handle('ball-begin-drag', (e, left, top) => {
+    if (!mainWindow?.isVisible() || mode !== 'ball' || dragOffset) return;
+    // 展开菜单只移动图标，球心仍是 ballPos，不能改用扩展窗口中心。
+    restoreBall();
+    const c = screen.getCursorScreenPoint();
+    // 展开时按钮放大 4%，边缘按下位置可能比 64px 基准多出约 1px。
+    dragOffset = [left, top].every(v => Number.isFinite(v) && v >= -2 && v <= BALL + 2)
+      ? { x: Math.round(left), y: Math.round(top) }
+      : { x: c.x - ballPos[0], y: c.y - ballPos[1] };
     dragTimer = setInterval(() => {
-      if (!mainWindow) return clearInterval(dragTimer);
-      const cur = screen.getCursorScreenPoint();
-      const nx = cur.x - dragOffset.x, ny = cur.y - dragOffset.y;
-      mainWindow.setPosition(nx, ny);
-      ballPos = [nx, ny];
+      ballPos = dragPosition();
+      mainWindow.setPosition(...ballPos);
     }, 16);
   });
 
-  ipcMain.on('ball-end-drag', () => {
-    clearInterval(dragTimer);
-    dragTimer = null;
-    dragOffset = null;
-    if (!mainWindow) return;
-    const wa = screen.getPrimaryDisplay().workArea;
-    const snap = 10;
-    let x = ballPos[0], y = ballPos[1];
-    if (Math.abs(x - wa.x) < snap) x = wa.x;
-    else if (Math.abs((x + BALL) - (wa.x + wa.width)) < snap) x = wa.x + wa.width - BALL;
-    if (Math.abs(y - wa.y) < snap) y = wa.y;
-    else if (Math.abs((y + BALL) - (wa.y + wa.height)) < snap) y = wa.y + wa.height - BALL;
-    ballPos = [x, y];
-    mainWindow.setPosition(x, y);
-  });
+  ipcMain.on('ball-end-drag', stopDrag);
 
   ipcMain.handle('ball-get-pos', () => ballPos || (mainWindow ? mainWindow.getPosition() : null));
 
   ipcMain.on('ball-set-pos', (e, x, y) => {
-    if (!mainWindow || mode !== 'ball') return;
-    const wa = screen.getPrimaryDisplay().workArea;
-    ballPos = [
-      clamp(Number(x) || 0, wa.x, wa.x + wa.width - BALL),
-      clamp(Number(y) || 0, wa.y, wa.y + wa.height - BALL)
-    ];
-    mainWindow.setPosition(ballPos[0], ballPos[1]);
+    if (!mainWindow || mode !== 'ball' || dragOffset) return;
+    if (![x, y].every(v => Number.isFinite(v) && Math.abs(v) < 2 ** 30)) return;
+    ballPos = [Math.round(x), Math.round(y)];
+    restoreBall();
   });
 
-  // —— 悬浮球 hover 快捷菜单 ——
+  // —— 环形菜单：只扩展透明窗口，保留 ballPos 供收起时复位 ——
   ipcMain.handle('ball-menu-open', () => {
-    if (!mainWindow || mode !== 'ball') return null;
-    const wa = screen.getPrimaryDisplay().workArea;
-    const bp = ballPos || mainWindow.getPosition();
-    const w = MENU.w, h = MENU_H + BALL;
-    const direction = (bp[1] - wa.y) >= h ? 'up' : 'down';
-    let x = Math.round(bp[0] + BALL / 2 - w / 2);
-    x = clamp(x, wa.x + 4, wa.x + wa.width - w - 4);
-    let y = direction === 'up' ? bp[1] + BALL - h : bp[1];
-    y = clamp(y, wa.y + 4, wa.y + wa.height - h - 4);
-    mainWindow.setBounds({ x, y, width: w, height: h });
-    return direction;
+    if (!mainWindow?.isVisible() || mode !== 'ball' || dragOffset) return null;
+    const wa = ballWorkArea(ballPos);
+    const [bx, by] = ballPos;
+    const size = Math.min(MENU_SIZE, wa.width, wa.height);
+    if (size < 170) return null;
+    const inset = Math.round((size - BALL) / 2);
+    const x = clamp(bx - inset, wa.x, wa.x + wa.width - size);
+    const y = clamp(by - inset, wa.y, wa.y + wa.height - size);
+    mainWindow.setBounds({ x, y, width: size, height: size });
+    // 渲染层将此坐标用作固定锚点，靠边时向内排布图标。
+    mainWindow.webContents.send('ball-menu-layout', { left: bx - x, top: by - y, size });
+    return 'radial';
   });
 
   ipcMain.handle('ball-menu-close', () => {
-    if (!mainWindow || mode !== 'ball') return;
-    const pos = ballPos || mainWindow.getPosition();
-    mainWindow.setBounds({ x: pos[0], y: pos[1], width: BALL, height: BALL });
+    if (mainWindow && mode === 'ball' && !dragOffset) restoreBall();
   });
 
   // —— 悬浮球右键菜单 ——
@@ -232,6 +269,9 @@ if (!app.requestSingleInstanceLock()) {
     openAtLogin = app.getLoginItemSettings().openAtLogin;
     createWindow();
     createTray();
+    screen.on('display-added', fitToDisplays);
+    screen.on('display-removed', fitToDisplays);
+    screen.on('display-metrics-changed', fitToDisplays);
     globalShortcut.register('CommandOrControl+Alt+A', () => togglePanel());
 
     app.on('activate', () => {

@@ -1,124 +1,152 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.mymemory.translated.net; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>桌面私人助理</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-
-  <!-- 悬浮球 + hover 快捷菜单 -->
-  <div id="ball" class="ball-wrap up">
-    <div class="ball-menu" id="ball-menu" hidden>
-      <button class="bmenu-item" data-quick="stats">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-6M11 20V4M17 20v-9"/><path d="M3 20h18"/></svg>
-        <span>统计</span>
-      </button>
-      <button class="bmenu-item" data-quick="snippets">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
-        <span>文案</span>
-      </button>
-      <button class="bmenu-item" data-quick="links">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18M12 3c-2.6 2.7-2.6 15.3 0 18"/></svg>
-        <span>网页</span>
-      </button>
-      <button class="bmenu-item" data-quick="memos">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M8 11l3 3 5-6"/></svg>
-        <span>备忘</span>
-      </button>
-      <button class="bmenu-item bmenu-danger" data-quick="hide">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v11"/><path d="M2 20h20"/><path d="M8 8h8"/></svg>
-        <span>后台</span>
-      </button>
-    </div>
-    <div class="ball">
-      <svg class="ball-icon" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 2.6l2.1 6.6 6.8.4-5.3 4.3 1.7 6.6L12 17.4l-5.3 3.1 1.7-6.6-5.3-4.3 6.8-.4z"/>
-      </svg>
-    </div>
+  <div id="ball">
+    <nav id="ball-menu" aria-label="快捷菜单" hidden></nav>
+    <button class="ball" id="ball-button" aria-expanded="false" aria-controls="ball-menu" aria-label="黑洞悬浮球，点击打开面板，悬停或按方向键展开快捷菜单，按住拖动">
+      <img src="../assets/lens.png" width="56" height="56" alt="" draggable="false">
+    </button>
   </div>
 
-  <!-- 玻璃面板 -->
-  <div id="panel" class="panel" hidden>
-    <div class="panel-bg"></div>
-    <div class="panel-card">
-      <header class="ptitlebar">
-        <div class="pbrand">
-          <span class="plogo">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M12 2.6l2.1 6.6 6.8.4-5.3 4.3 1.7 6.6L12 17.4l-5.3 3.1 1.7-6.6-5.3-4.3 6.8-.4z"/></svg>
-          </span>
-          <span class="ptitle">桌面私人助理</span>
-        </div>
-        <div class="pactions">
-          <button class="pbtn" id="btn-pin" title="置顶">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></svg>
-          </button>
-          <button class="pbtn" id="btn-collapse" title="收起成球">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>
-          </button>
-          <button class="pbtn pbtn-close" id="btn-close" title="隐藏到托盘后台运行">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+  <div id="panel" hidden>
+    <header class="titlebar">
+      <h1><img src="../assets/lens.png" alt="" draggable="false">桌面私人助理</h1>
+      <div class="tools">
+        <button id="btn-backup" data-icon="database" title="数据备份与恢复"></button>
+        <button id="btn-theme" data-icon="moon" title="切换深色模式"></button>
+        <span class="divider"></span>
+        <button id="btn-pin" data-icon="pin" aria-pressed="false" title="置顶面板"></button>
+        <button id="btn-collapse" data-icon="minus" title="收起为悬浮球"></button>
+        <button id="btn-close" data-icon="close" title="关闭面板，保留悬浮球"></button>
+      </div>
+    </header>
+    <nav id="tabs" aria-label="功能导航"></nav>
+
+    <main>
+      <section id="view-stats" class="view" aria-label="需求统计">
+        <div class="climb">
+          <div class="ridge-view" aria-hidden="true">
+            <svg id="hike" viewBox="0 0 538 190" preserveAspectRatio="none" fill="none"></svg>
+          </div>
+          <div class="ascent-data">
+            <div class="month-switch">
+              <button id="prev-month" aria-label="上个月" title="上个月"><span data-icon="right"></span></button>
+              <button id="choose-month" title="选择月份" aria-haspopup="dialog"><span id="month-name"></span><span data-icon="down"></span></button>
+              <button id="next-month" aria-label="下个月" title="下个月"><span data-icon="right"></span></button>
+              <button id="this-month" hidden>本月</button>
+            </div>
+            <div class="scoreline">
+              <strong id="total-score" aria-label="当月得分"></strong>
+              <button id="goal-action" title="修改当月目标" aria-label="修改当月目标"><span id="target-label"></span><span data-icon="edit"></span></button>
+            </div>
+            <div class="climb-meta"><span>达成率 <b id="completion"></b></span><i></i><span>需求量 <b id="total-qty"></b> 条</span></div>
+          </div>
+          <div class="peak-badge" hidden><span data-icon="checkCircle"></span><span id="win-label">已登顶</span></div>
+          <button id="style-trigger" aria-label="换样式" aria-haspopup="dialog" type="button">
+            <svg class="icon" viewBox="0 0 24 24"><path d="m3 7.5 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 17l9 5 9-5"/></svg>换样式
           </button>
         </div>
-      </header>
-
-      <nav class="ptabs">
-        <button class="ptab active" data-tab="stats">统计</button>
-        <button class="ptab" data-tab="snippets">文案</button>
-        <button class="ptab" data-tab="links">网页</button>
-        <button class="ptab" data-tab="memos">备忘</button>
-      </nav>
-
-      <main class="pcontent">
-        <!-- 统计 -->
-        <section class="view active" id="view-stats">
-          <div class="view-head">
-            <h2>统计需求计算</h2>
-            <button class="btn btn-ghost" id="stats-settings">计分设置</button>
+        <div class="toolbar">
+          <h2>需求明细<span id="record-count" class="count"></span></h2>
+          <div class="tools">
+            <button id="find-stats" data-icon="search" title="查找记录 (Ctrl+F)" aria-expanded="false"></button>
+            <button class="btn secondary" id="operator-settings" data-icon="team" title="设置运营名单">运营名单</button>
+            <button id="stats-settings" class="btn secondary" data-icon="sliders">计分设置</button>
+            <button id="add-row" class="btn primary" data-icon="plus">新增需求</button>
           </div>
-          <div class="table-wrap" id="stats-table-wrap"></div>
-          <div class="stats-footer" id="stats-footer"></div>
-        </section>
-
-        <!-- 文案 -->
-        <section class="view" id="view-snippets">
-          <div class="view-head">
-            <h2>常用文案</h2>
-            <button class="btn btn-primary" data-add="snippets">＋ 添加</button>
+        </div>
+        <div class="search-bar" id="filter-bar" hidden>
+          <label class="search" data-icon="search"><input id="query-stats" type="search" placeholder="搜索本月编号、运营、日期或类型" aria-label="查找记录"></label>
+          <button class="btn" id="clear-filter">取消</button>
+        </div>
+        <div class="sheet">
+          <div id="stats-table-wrap">
+            <table class="stats" aria-label="需求明细">
+              <colgroup>
+                <col class="ref-col"><col class="date"><col class="shoot"><col class="date"><col class="operator-col">
+                <col class="type"><col class="qty"><col class="points"><col class="actions">
+              </colgroup>
+              <thead><tr>
+                <th>需求编号</th><th title="按开始日期归月">开始日期</th><th>拍摄</th><th>完成日期</th><th>运营</th>
+                <th>项目类型</th><th>数量</th><th>分数</th><th aria-label="操作"></th>
+              </tr></thead>
+              <tbody id="stats-rows"></tbody>
+            </table>
+            <div class="empty" id="stats-empty" hidden></div>
           </div>
-          <div class="list" id="snippets-list"></div>
-        </section>
-
-        <!-- 网页 -->
-        <section class="view" id="view-links">
-          <div class="view-head">
-            <h2>常用网页</h2>
-            <button class="btn btn-primary" data-add="links">＋ 添加</button>
+          <div id="stats-footer"></div>
+        </div>
+      </section>
+      <section id="collection" class="view" hidden>
+        <div class="toolbar">
+          <h2 id="collection-heading"></h2>
+          <div class="tools">
+            <label class="search" data-icon="search"><input id="query-list" type="search" aria-label="搜索"></label>
+            <button id="add-item" class="btn primary"></button>
           </div>
-          <div class="list" id="links-list"></div>
-        </section>
-
-        <!-- 备忘 -->
-        <section class="view" id="view-memos">
-          <div class="view-head">
-            <h2>备忘</h2>
-            <button class="btn btn-primary" data-add="memos">＋ 添加</button>
+        </div>
+        <div id="items"></div>
+      </section>
+      <section id="view-translate" class="view" aria-label="中英翻译" hidden>
+        <div class="lang-tools">
+          <span id="source-name">简体中文</span>
+          <button id="swap-lang" data-icon="swap" title="交换语言和文本"></button>
+          <span id="target-name">英语</span>
+        </div>
+        <div class="translation-card">
+          <div class="translate-line"><label for="source-text">原文</label>
+            <button id="clear-text" class="text-action">清空</button>
           </div>
-          <div class="list" id="memos-list"></div>
-        </section>
-      </main>
-    </div>
+          <textarea id="source-text" maxlength="1000" placeholder="在这里输入或粘贴中文、英文…" spellcheck="false"></textarea>
+          <div class="translate-line">
+            <button id="try-text" class="text-action">试用例句</button>
+            <span id="characters">0 / 1000</span>
+          </div>
+        </div>
+        <div class="translate-actions">
+          <button class="btn primary" data-icon="translate" id="do-translate">本地翻译</button>
+          <button class="btn secondary" id="use-network">联网翻译</button>
+          <button class="btn secondary" id="cancel-text" hidden>取消</button>
+          <span id="translate-state" role="status"></span>
+        </div>
+        <div class="translation-card out">
+          <div class="translate-line"><label for="target-text">译文</label>
+            <button id="copy-text" class="text-action" data-icon="copy" disabled>复制译文</button>
+          </div>
+          <textarea id="target-text" readonly placeholder="翻译结果会显示在这里"></textarea>
+        </div>
+        <p class="translate-note">仅点击「联网翻译」时，原文会发送至 MyMemory。请勿发送敏感信息。</p>
+      </section>
+
+    </main>
+    <footer>
+      <span id="save-state" data-icon="checkCircle">仅保存在本机</span>
+      <button id="clear-sample" hidden>清除示例需求</button>
+      <div><span>新建 <kbd>Ctrl N</kbd></span><span>查找 <kbd>Ctrl F</kbd></span><span>展开 / 收起 <kbd>Ctrl Alt A</kbd></span></div>
+    </footer>
   </div>
 
-  <!-- 通用弹窗 -->
-  <div class="modal-mask" id="modal-mask" hidden>
-    <div class="modal" id="modal"></div>
-  </div>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status" hidden></div>
 
-  <div class="toast" id="toast" hidden></div>
-
+  <script src="icons.js"></script>
+  <script src="symbols.js"></script>
   <script src="app.js"></script>
+  <script src="phrases.js"></script>
+  <script src="engine.js"></script>
+  <script src="translate.js"></script>
+  <script src="calendar.js"></script>
+  <script src="card-art.js"></script>
+  <script src="progress.js"></script>
+  <script src="stats.js"></script>
+  <script src="collections.js"></script>
+  <script src="backup.js"></script>
 </body>
 </html>

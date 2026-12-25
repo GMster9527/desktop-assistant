@@ -1,537 +1,518 @@
-// ===== 工具函数 =====
-const $ = (sel) => document.querySelector(sel);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-
-// 最多保留 2 位小数并去掉多余的 0
-function fmt(n) {
-  const v = Number(n) || 0;
-  return (Math.round(v * 100) / 100).toString();
-}
-
-// ===== 本地存储 =====
-const store = {
-  get(key, fallback) {
-    try {
-      const v = localStorage.getItem(key);
-      return v == null ? fallback : JSON.parse(v);
-    } catch {
-      return fallback;
-    }
-  },
-  set(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+const uid = () => crypto.randomUUID();
+const bridge = window.api;
+const modules = { stats: '需求统计', snippets: '常用文案', links: '常用网页', memos: '随手备忘', translate:'中英翻译' };
+const defaults = {
+  'stats.scene': 'peak',
+  'stats.config': [
+    { type: '常规视频', score: 0.65 },
+    { type: '宠物视频', score: 2 },
+    { type: '活动视频', score: 7.2 }
+  ],
+  'stats.goals': {}, 'stats.operators': [], 'stats.rows': [], 'stats.goal': 0, 'stats.estimate': '',
+  snippets: [], links: [], memos: [], 'ball.pos': null, theme: 'light'
 };
 
-// ===== 提示 =====
-let toastTimer = null;
-function toast(msg) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.hidden = false;
+// 异常数据禁止用默认值覆盖。可通过经过校验的备份恢复。
+const readErrors = new Set();
+function readData(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw !== null) {
+      const value = JSON.parse(raw);
+      if (Array.isArray(defaults[key]) && (!Array.isArray(value) ||
+          value.some(item => key === 'stats.operators' ? typeof item !== 'string' || !item.trim() : !item || typeof item !== 'object'))) throw Error();
+      if (key === 'stats.goals' && (!value || Array.isArray(value) || Object.values(value).some(n=>!Number.isFinite(n) || n<=0))) throw Error();
+      if (key !== 'ball.pos' && typeof value !== typeof defaults[key]) throw Error();
+      return value;
+    }
+  } catch {
+    readErrors.add(key);
+    storageError();
+  }
+  return structuredClone(defaults[key]);
+}
+
+function storageError() {
+  $('#save-state').classList.add('error');
+  $('#save-state').textContent = '本地数据读写异常';
+  toast('请检查本地数据及可用空间');
+}
+
+function writeData(key, value) {
+  if (readErrors.has(key)) {
+    toast('原数据读取异常，已阻止覆盖。请先恢复备份。');
+    return false;
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    storageError();
+    return false;
+  }
+}
+
+let toastTimer;
+const modal = $('#modal');
+const notice = $('#toast');
+function toast(message) {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 1500);
+  (modal.open ? modal : document.body).append(notice);
+  notice.textContent = message;
+  notice.hidden = false;
+  toastTimer = setTimeout(() => { notice.hidden = true; }, 2300);
 }
 
-// ===== 悬浮球 / 面板 模式切换 =====
-function applyMode(m) {
-  const isPanel = m === 'panel';
-  $('#ball').style.display = isPanel ? 'none' : 'flex';
-  $('#panel').hidden = !isPanel;
-  if (isPanel) {
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      $('#panel .panel-card').classList.add('in');
-    }));
+function openModal(title, bodyHtml, onSubmit, submitText = '保存') {
+  if (modal.open) closeModal();
+  modal.innerHTML = `<form>
+    <div class="modal-title"><h2 id="modal-title">${esc(title)}</h2>${iconButton('cancel', '关闭', 'close')}</div>
+    <div class="modal-body">${bodyHtml}</div>
+    ${onSubmit ? `<div class="modal-actions">
+      <button type="button" class="btn secondary cancel">取消</button>
+      <button type="submit" class="btn ${submitText === '删除' ? 'destructive' : 'primary'}">${esc(submitText)}</button>
+    </div>` : ''}
+  </form>`;
+  modal.querySelectorAll('.cancel').forEach(button => button.onclick = closeModal);
+  modal.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    onSubmit?.();
+  };
+  modal.showModal();
+  modal.querySelector('input:not([type=hidden]):not([type=file]), textarea')?.focus();
+}
+
+function closeModal() {
+  if (modal.contains(notice)) {
+    document.body.append(notice);
+    notice.hidden = true;
+  }
+  modal.close();
+  modal.replaceChildren();
+}
+modal.oncancel = event => { event.preventDefault(); closeModal(); };
+modal.onclick = event => { if (event.target === modal) closeModal(); };
+
+function confirmDelete(label, remove) {
+  openModal('确认删除', `<p class="hint">确定删除“${esc(label)}”吗？删除后无法恢复。</p>`, () => {
+    if (remove()) {
+      closeModal();
+      toast('已删除');
+    }
+  }, '删除');
+}
+
+document.querySelectorAll('[data-icon]').forEach(element => {
+  element.insertAdjacentHTML('afterbegin', icon(element.dataset.icon));
+  if (element.title) element.setAttribute('aria-label', element.title);
+});
+
+function setTool(button, title, symbol) {
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  if (symbol) button.innerHTML = icon(symbol);
+}
+
+function applyTheme(theme) {
+  const dark = theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  setTool($('#btn-theme'), dark ? '切换浅色模式' : '切换深色模式', dark ? 'sun' : 'moon');
+}
+applyTheme(readData('theme'));
+$('#btn-theme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  if (writeData('theme', next)) applyTheme(next);
+};
+
+// 模块、快捷菜单共用名称与图标
+let current = 'stats';
+const menu = $('#ball-menu');
+$('#tabs').innerHTML = Object.entries(modules).map(([key, title]) =>
+  `<button class="ptab" data-tab="${key}" aria-pressed="${key === current}">${icon(key)}${title}</button>`
+).join('');
+const shortcuts = { translate:'中英翻译', stats:'需求统计', links:'常用网页',
+                    hide:'隐藏到托盘', memos:'随手备忘', snippets:'常用文案' };
+menu.innerHTML = Object.entries(shortcuts).map(([key, title]) =>
+  `<button type="button" data-quick="${key}" aria-label="${title}">
+    <span class="flight"><span class="glyph">${orbitGlyph(key)}</span><span class="orbit-label">${title}</span></span>
+  </button>`
+).join('');
+const buttons = Array.from(menu.querySelectorAll('[data-quick]'));
+let flights = [];
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function stopFlights(){
+  for (const animation of flights) animation.cancel();
+  flights = [];
+}
+function fly(inward = false){
+  const corner = menu.classList.contains('corner');
+  const rest = Number(getComputedStyle(wrap).getPropertyValue('--rest')) || 1;
+  const start = `scale(${rest})`;
+  const full = `scale(${rest * 1.04})`;
+  const reverse = flights.length && wrap.classList.contains('closing') && !inward;
+  const live = [ball,...buttons.map(btn=>btn.firstElementChild)].map(el=>{
+    const style = getComputedStyle(el);
+    return {transform:style.transform,opacity:style.opacity};
+  });
+  stopFlights();
+  if (calm.matches) return;
+  const make=(el, frames, duration, delay=0)=>{
+    const anim=el.animate(frames, {duration,delay,fill:'both',easing:'linear'});
+    flights.push(anim);
+  };
+  const ease='cubic-bezier(.22,.65,.24,1)';
+  make(ball, [
+    { transform: inward || reverse ? live[0].transform : start, easing: ease },
+    { transform: inward ? start : full }
+  ], 165);
+  buttons.forEach((button,i)=>{
+    const el=button.firstElementChild;
+    const X=parseFloat(button.style.getPropertyValue('--dx'));
+    const Y=parseFloat(button.style.getPropertyValue('--dy'));
+    const step=(radius,turn,s,angle,opacity,offset,easing='linear')=>{
+      // 贴角时让大小跟随弧的半径，收窄旋转和回弹幅度，避免边缘图标扫出窗口。
+      if (corner) {
+        turn *= .18;
+        angle *= .18;
+        radius = Math.min(radius, 1.035);
+        s = Math.min(s, radius);
+      }
+      const dx=radius*(X*Math.cos(turn)-Y*Math.sin(turn))-X;
+      const dy=radius*(X*Math.sin(turn)+Y*Math.cos(turn))-Y;
+      return {transform:`translate(${dx}px,${dy}px) rotate(${angle}deg) scale(${s})`,opacity,offset,easing};
+    };
+    const end=step(1,0,1,0,1,1);
+    if(inward) make(el,[{...live[i+1],easing:'ease-in'},step(.67,-.12,.88,-6,1,.53),
+      step(.02,-.52,.12,-38,0,1)],155,(5-i)*7);
+    else if(reverse) make(el,[{...live[i+1],easing:ease},end],235);
+    else make(el,[
+      step(0,-.66,.14,-40,0,0,'cubic-bezier(.4,0,.8,.5)'),
+      step(.48,-.29,.73,-20,.98,.22,'cubic-bezier(.18,.64,.45,1)'),
+      step(1.06,.026,1.04,5,1,.54,'ease-in-out'),
+      step(.977,-.007,.98,-1,1,.78,'ease-in-out'),
+      end],440,35+i*23);
+  });
+}
+
+
+function switchTab(key) {
+  current = key;
+  document.querySelectorAll('.ptab').forEach(tab => tab.setAttribute('aria-pressed', tab.dataset.tab === key));
+  $('#view-stats').hidden = key !== 'stats';
+  $('#collection').hidden = !collections[key];
+  $('#view-translate').hidden = key !== 'translate';
+  $('#panel').classList.toggle('translating', key === 'translate');
+  if (key === 'translate') requestAnimationFrame(() => $('#source-text').focus({preventScroll:true}));
+  if (collections[key]) {
+    $('#query-list').value = '';
+    renderCollection();
+    $('#items').scrollTop = 0;
+  }
+}
+$('#tabs').onclick = event => {
+  const tab = event.target.closest('[data-tab]');
+  if (tab && current !== tab.dataset.tab) switchTab(tab.dataset.tab);
+};
+
+// 悬停与拖动共用黑洞的固定中心。
+const ball = $('#ball-button');
+const wrap = $('#ball');
+let hoverTimer, leaveTimer, closeTimer, opening = false, pointer = null, suspendedDialog = false;
+
+function cancelLeave() {
+  clearTimeout(leaveTimer);
+  clearTimeout(closeTimer);
+  if (wrap.classList.contains('closing') && !menu.hidden) fly();
+  wrap.classList.remove('closing');
+}
+
+function resetMenu(shrink = true) {
+  clearTimeout(hoverTimer);
+  wrap.classList.remove('closing');
+  cancelLeave();
+  stopFlights();
+  if (shrink && (opening || !menu.hidden)) bridge.closeBallMenu();
+  opening = false;
+  menu.hidden = true;
+  ball.setAttribute('aria-expanded', 'false');
+  wrap.classList.remove('radial');
+}
+
+// 快捷菜单使用实际像素。原点固定在黑洞，只有图标向可用空间展开。
+function orbitLayout(cx, cy, size, rest) {
+  const core = Math.ceil(35 * rest * 1.04);
+  let hit = Math.min(Math.max(44, Math.round(size * .124)), Math.max(22, Math.floor(.38 * size) - 48));
+  let glyph = Math.min(Math.max(36, Math.round(size * .104)), Math.round(hit * .84));
+  // 贴边半圆的相邻夹角为 36°，小工作区也为两处点击区域留出至少 4px。
+  const minRadius = (hit + 4) / (2 * Math.sin(Math.PI / 10));
+  const radius = Math.max(core + hit / 2 + 8, size * .263, minRadius);
+  const safe = radius + hit / 2 + 7;
+  const side = c => c < safe ? 1 : size - c < safe ? -1 : 0;
+  const sx = side(cx), sy = side(cy);
+  const points = [];
+  const add = (degrees, r) => {
+    const a = degrees * Math.PI / 180;
+    points.push({x: Math.cos(a) * r, y: Math.sin(a) * r});
+  };
+  if (sx && sy) {
+    // 在最靠近的角落计算一条等距圆弧，再沿两轴镜像。优先用足边缘留白，
+    // 只有当相邻按钮的弦长不够时才增大半径，不移动黑洞本身。
+    hit = Math.min(hit, 54);
+    glyph = Math.min(glyph, 45);
+    const margin = hit / 2 + 7;
+    const nearX = Math.min(cx, size - cx), nearY = Math.min(cy, size - cy);
+    const limit = size - Math.max(nearX, nearY) - margin;
+    const spacing = Math.max(hit + 8, glyph * 1.42);
+    let r = radius, start, pitch;
+    const extra = near => Math.asin(Math.min(Math.SQRT1_2, (near - margin) / r));
+    while (true) {
+      start = -extra(nearY);
+      pitch = (Math.PI / 2 + extra(nearX) - start) / 5;
+      if (2 * r * Math.sin(pitch / 2) >= spacing || r >= limit) break;
+      r = Math.min(limit, r + 1);
+    }
+    for (let i = 0; i < 6; i++) {
+      const angle = start + pitch * i;
+      points.push({x: sx * r * Math.cos(angle), y: sy * r * Math.sin(angle)});
+    }
+  } else if (sx || sy) {
+    const axis = Math.atan2(sy, sx) * 180 / Math.PI;
+    for (let i = 0; i < 6; i++) add(axis - 90 + i * 36, radius);
   } else {
-    $('#panel .panel-card').classList.remove('in');
+    for (let i = 0; i < 6; i++) add(i * 60 - 90, radius);
+  }
+
+  // 为悬停文字选择图标旁的空位，优先在下方，靠边时翻转或横移。
+  const labelScale = size < 235 ? .75 : size < 320 ? .89 : 1;
+  const w = Math.ceil(33 * labelScale), h = Math.ceil(11 * labelScale);
+  const place = (v, center, margin) => Math.max(margin - center, Math.min(v, size - center - margin));
+  for (const p of points) {
+    const dx = hit / 2 + w - 1, dy = hit / 2 + h - 1;
+    const options = [[0, dy], [0, -dy], [dx, 0], [-dx, 0]];
+    for (const shift of [-31, 31]) options.push([shift, dy], [shift, -dy]);
+    // 仅当相邻按钮挡住常用位置时，继续从近到远寻找空位。
+    function* candidates() {
+      yield* options;
+      for (let r = 24; r <= 168; r += 6) {
+        for (let a = 0; a < 32; a++) {
+          const angle = a * Math.PI / 16;
+          yield [r * Math.cos(angle), r * Math.sin(angle), true];
+        }
+      }
+    }
+    let best = Infinity;
+    for (const [u, v, fallback] of candidates()) {
+      const x = place(p.x + u, cx, w + 2), y = place(p.y + v, cy, h + 2);
+      const overlap = (px, py, r) => Math.max(0, r - Math.hypot(
+        Math.max(0, Math.abs(x - px) - w), Math.max(0, Math.abs(y - py) - h)));
+      let cost = 120 * overlap(0, 0, core) + 4 * overlap(p.x, p.y, hit / 2 - 1);
+      if (fallback) cost += (sx && sy ? .045 : .1) * Math.hypot(x - p.x, y - p.y);
+      for (const q of points) if (q !== p) cost += 120 * overlap(q.x, q.y, hit / 2 + 1);
+      if (cost < best) {
+        p.labelX = x - p.x;
+        p.labelY = y - p.y;
+        best = cost;
+      }
+      if (best < .01) break;
+    }
+  }
+  return {hit, glyph, points, labelScale, corner: !!(sx && sy)};
+}
+
+bridge.onBallMenuLayout(({ left, top, size }) => {
+  if (!opening) return;
+  const cx = left + 32, cy = top + 32;
+  const rest = Number(getComputedStyle(wrap).getPropertyValue('--rest')) || 1;
+  const {hit, glyph, points, labelScale, corner} = orbitLayout(cx, cy, size, rest);
+  menu.classList.toggle('corner', corner);
+  wrap.style.setProperty('--cx', cx + 'px');
+  wrap.style.setProperty('--cy', cy + 'px');
+  wrap.style.setProperty('--hit', hit + 'px');
+  wrap.style.setProperty('--glyph', glyph + 'px');
+  buttons.forEach((button, i) => {
+    const {x, y, labelX, labelY} = points[i];
+    button.style.setProperty('--dx', x + 'px');
+    button.style.setProperty('--dy', y + 'px');
+    button.style.setProperty('--label-x', labelX + 'px');
+    button.style.setProperty('--label-y', labelY + 'px');
+    button.querySelector('.orbit-label').style.scale = labelScale;
+  });
+});
+
+async function expandOrbit(focusFirst = false) {
+  if (pointer || opening || !menu.hidden || wrap.hidden) return;
+  opening = true;
+  const layout = await bridge.openBallMenu();
+  if (!opening) return;
+  opening = false;
+  if (!layout) return;
+  wrap.classList.add('radial');
+  menu.hidden = false;
+  fly();
+  ball.setAttribute('aria-expanded', 'true');
+  if (focusFirst) menu.querySelector('button').focus();
+}
+
+function scheduleMenu() {
+  cancelLeave();
+  if (pointer || opening || !menu.hidden || wrap.hidden) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => expandOrbit(), 105);
+}
+
+wrap.onmouseenter = scheduleMenu;
+wrap.onmouseleave = event => {
+  if(event?.sourceCapabilities?.firesTouchEvents) return;
+  clearTimeout(hoverTimer);
+  if (pointer || (menu.hidden && !opening)) return;
+  leaveTimer = setTimeout(() => {
+    wrap.classList.add('closing');
+    fly(true);
+    closeTimer = setTimeout(() => resetMenu(), calm.matches ? 0 : 205);
+  }, 95);
+};
+wrap.onkeydown = event => {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  if (menu.hidden) return expandOrbit(true);
+  const buttons = Array.from(menu.querySelectorAll('button'));
+  const index = buttons.indexOf(document.activeElement);
+  buttons[index < 0 ? 0 : (index + step + buttons.length) % buttons.length].focus();
+};
+
+wrap.oncontextmenu = event => {
+  event.preventDefault();
+  resetMenu();
+  bridge.ballContextMenu();
+};
+ball.onpointerdown = event => {
+  if (event.button !== 0 || pointer) return;
+  clearTimeout(hoverTimer);
+  cancelLeave();
+  const rect = ball.getBoundingClientRect();
+  ball.setPointerCapture(event.pointerId);
+  pointer = {
+    id: event.pointerId, x: event.screenX, y: event.screenY, dragging: false,
+    fromMenu: !menu.hidden, touch: event.pointerType === 'touch',
+    left: event.clientX - rect.left - rect.width / 2 + 32,
+    top: event.clientY - rect.top - rect.height / 2 + 32
+  };
+};
+ball.onpointermove = event => {
+  if (!pointer || pointer.id !== event.pointerId || pointer.dragging) return;
+  if (Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) > 5) {
+    pointer.dragging = true;
+    resetMenu(!pointer.fromMenu);
+    bridge.beginDrag(pointer.left, pointer.top, pointer.fromMenu);
+  }
+};
+async function finishDrag() {
+  const moved = pointer?.dragging;
+  pointer = null;
+  if (moved) {
+    bridge.endDrag();
+    const pos = await bridge.getBallPos();
+    if (Array.isArray(pos)) writeData('ball.pos', pos);
   }
 }
+ball.onpointerup = event => {
+  if (!pointer || pointer.id !== event.pointerId) return;
+  const click = !pointer.dragging;
+  const firstTap = pointer.touch && menu.hidden;
+  finishDrag();
+  if (click) firstTap ? expandOrbit() : openPanel();
+};
+ball.onpointercancel = ball.onlostpointercapture = finishDrag;
+ball.onclick = e => { if (e.detail === 0) openPanel(); }; // 键盘及辅助技术
+window.addEventListener('blur', () => { finishDrag(); resetMenu(); });
 
-function switchTab(name) {
-  const tab = document.querySelector(`.ptab[data-tab="${name}"]`);
-  if (tab) tab.click();
+function showPin(pinned) {
+  $('#btn-pin').setAttribute('aria-pressed', !!pinned);
+  setTool($('#btn-pin'), pinned ? '取消面板置顶' : '置顶面板');
 }
-
-async function openPanel(tab) {
-  if (menuOpen) { menuOpen = false; hideBallMenu(); }
-  await window.api.showPanel();
-  applyMode('panel');
+function applyMode(mode) {
+  const panel = mode === 'panel';
+  finishDrag();
+  resetMenu(false);
+  wrap.hidden = panel;
+  $('#panel').hidden = !panel;
+  showPin(false);
+  // 全局快捷键收起时保留编辑中的表单，下次展开再恢复。
+  if (!panel) {
+    notice.hidden = true;
+    if (modal.open) {
+      suspendedDialog = true;
+      modal.close();
+    }
+  } else if (suspendedDialog) {
+    suspendedDialog = false;
+    modal.showModal();
+  }
+}
+bridge.onModeChanged(applyMode);
+function openPanel(tab) {
+  resetMenu(false);
   if (tab) switchTab(tab);
+  bridge.showPanel(); // 主进程用 mode-changed 同步形态
 }
+menu.onclick = event => {
+  const key = event.target.closest('[data-quick]')?.dataset.quick;
+  if (key === 'hide') {
+    resetMenu();
+    bridge.hide();
+  } else if (key) openPanel(key);
+};
 
-// ===== 悬浮球：hover 快捷菜单 =====
-const ballEl = $('#ball');
-const ballWrap = $('#ball');
-let menuOpen = false, menuTimer = null, hoverBall = false;
+$('#btn-collapse').onclick = async () => applyMode(await bridge.toggleMode());
+$('#btn-close').onclick = $('#btn-collapse').onclick;
+$('#btn-pin').onclick = async () => showPin(await bridge.toggleOnTop());
 
-function showBallMenu(dir) {
-  $('#ball-menu').hidden = false;
-  ballWrap.classList.remove('up', 'down');
-  ballWrap.classList.add(dir === 'up' ? 'up' : 'down');
-}
-function hideBallMenu() {
-  $('#ball-menu').hidden = true;
-}
-
-ballEl.addEventListener('mouseenter', () => {
-  hoverBall = true;
-  clearTimeout(menuTimer);
-  menuTimer = setTimeout(async () => {
-    const dir = await window.api.openBallMenu();
-    if (dir && hoverBall) { menuOpen = true; showBallMenu(dir); }
-  }, 260);
-});
-
-document.body.addEventListener('mouseleave', () => {
-  hoverBall = false;
-  clearTimeout(menuTimer);
-  if (menuOpen) {
-    menuOpen = false;
-    window.api.closeBallMenu();
-    hideBallMenu();
-  }
-});
-
-// ===== 悬浮球：单击展开 / 按住拖动移动 =====
-let dragging = false, moved = false, sx = 0, sy = 0;
-
-ballEl.addEventListener('mousedown', (e) => {
-  if (e.button !== 0) return;
-  if (menuOpen) return; // 菜单弹出时点击交给 mouseup 展开
-  dragging = true;
-  moved = false;
-  sx = e.screenX;
-  sy = e.screenY;
-});
-
-window.addEventListener('mousemove', (e) => {
-  if (!dragging || moved) return;
-  if (Math.hypot(e.screenX - sx, e.screenY - sy) > 5) {
-    moved = true;
-    window.api.beginDrag();
-  }
-});
-
-window.addEventListener('mouseup', async (e) => {
-  if (menuOpen) {
-    if (e.target === ballEl || ballEl.contains(e.target)) await openPanel();
+document.addEventListener('keydown', event => {
+  if (event.isComposing) return;
+  if (modal.open) {
+    if (event.ctrlKey && event.key === 'Enter') {
+      event.preventDefault();
+      modal.querySelector('form').requestSubmit();
+    }
     return;
   }
-  if (!dragging) return;
-  dragging = false;
-  if (moved) {
-    window.api.endDrag();
-    const pos = await window.api.getBallPos();
-    if (Array.isArray(pos)) localStorage.setItem('ball.pos', JSON.stringify(pos));
-  } else {
-    await openPanel();
+  if (wrap.hidden === false) {
+    if (event.key === 'Escape') resetMenu();
+    return;
   }
+  if (current === 'translate') {
+    if (event.key === 'Escape') $('#btn-close').click();
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (current === 'stats') clearFilter();
+    else { $('#query-list').value = ''; renderCollection(); }
+    return;
+  }
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  const key = event.key.toLowerCase();
+  if (!['n', 'f'].includes(key)) return;
+  event.preventDefault();
+  if (key === 'n') {
+    if (current === 'stats') addRow();
+    else editItem();
+  } else if (current === 'stats') findStats();
+  else $('#query-list').select();
 });
 
-// 球上右键菜单（展开 / 隐藏 / 开机自启 / 退出）
-ballEl.addEventListener('contextmenu', (e) => {
-  e.preventDefault();
-  window.api.ballContextMenu();
-});
-
-// 菜单触发的模式变化（主进程托盘/快捷键）
-window.api.onModeChanged((m) => applyMode(m));
-
-// ===== hover 菜单按钮 =====
-document.querySelectorAll('[data-quick]').forEach((btn) => {
-  btn.addEventListener('click', async () => {
-    const q = btn.dataset.quick;
-    if (q === 'hide') {
-      menuOpen = false;
-      hideBallMenu();
-      await window.api.hide();
-    } else {
-      await openPanel(q);
-    }
-  });
-});
-
-// ===== 窗口按钮 =====
-$('#btn-collapse').addEventListener('click', async () => {
-  const mode = await window.api.toggleMode();
-  applyMode(mode);
-});
-$('#btn-close').addEventListener('click', () => window.api.hide());
-$('#btn-pin').addEventListener('click', async () => {
-  const pinned = await window.api.toggleOnTop();
-  $('#btn-pin').classList.toggle('pinned', !!pinned);
-});
-
-// ===== 标签页切换 =====
-document.querySelectorAll('.ptab').forEach((tab) => {
-  tab.addEventListener('click', () => {
-    document.querySelectorAll('.ptab').forEach((t) => t.classList.toggle('active', t === tab));
-    document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
-    $('#view-' + tab.dataset.tab).classList.add('active');
-  });
-});
-
-// ===== 通用弹窗 =====
-function openModal(title, bodyHtml) {
-  $('#modal').innerHTML = `<h3>${esc(title)}</h3>` + bodyHtml;
-  $('#modal-mask').hidden = false;
-}
-function closeModal() { $('#modal-mask').hidden = true; $('#modal').innerHTML = ''; }
-$('#modal-mask').addEventListener('click', (e) => { if (e.target.id === 'modal-mask') closeModal(); });
-
-// ============================================================
-// 统计需求计算
-// 分数 = 项目类型分值 × 数量（未列出的类型按 0 计）
-// ============================================================
-const DEFAULT_SCORES = [
-  { type: '常规视频', score: 0.65 },
-  { type: '宠物视频', score: 2 },
-  { type: '活动视频', score: 7.2 }
-];
-
-const getScoreConfig = () => store.get('stats.config', DEFAULT_SCORES);
-const getRows = () => store.get('stats.rows', []);
-const saveRows = (rows) => store.set('stats.rows', rows);
-const saveConfig = (cfg) => store.set('stats.config', cfg);
-
-function unitScore(type) {
-  const c = getScoreConfig().find((t) => t.type === type);
-  return c ? (Number(c.score) || 0) : 0;
-}
-function rowScore(row) {
-  return unitScore(row.type) * (Number(row.quantity) || 0);
+function refreshData() {
+  readErrors.clear();
+  normalizeStats();
+  $('#save-state').classList.remove('error');
+  $('#save-state').innerHTML = icon('checkCircle') + '仅保存在本机';
+  $('#query-list').value = '';
+  clearFilter();
+  if (collections[current]) renderCollection();
 }
 
-function renderStats() {
-  const rows = getRows();
-  const cfg = getScoreConfig();
-
-  let html = `<table class="stats"><thead><tr>
-      <th>开始日期</th><th>是否需要拍摄</th><th>完成日期</th><th>运营</th><th>项目类型</th><th>数量</th><th>分数</th><th></th>
-    </tr></thead><tbody>`;
-
-  rows.forEach((row) => {
-    html += `<tr data-id="${row.id}">
-      <td><input type="date" data-f="startDate" value="${esc(row.startDate || '')}"></td>
-      <td><select data-f="needShoot">
-        <option value="无需" ${row.needShoot === '无需' ? 'selected' : ''}>无需</option>
-        <option value="需要" ${row.needShoot === '需要' ? 'selected' : ''}>需要</option>
-      </select></td>
-      <td><input type="date" data-f="doneDate" value="${esc(row.doneDate || '')}"></td>
-      <td><input type="text" data-f="operator" value="${esc(row.operator || '')}" placeholder="运营"></td>
-      <td><select data-f="type">
-        <option value="">—</option>
-        ${cfg.map((c) => `<option value="${esc(c.type)}" ${row.type === c.type ? 'selected' : ''}>${esc(c.type)}</option>`).join('')}
-      </select></td>
-      <td><input type="number" step="0.5" min="0" data-f="quantity" value="${esc(row.quantity ?? '')}" placeholder="0"></td>
-      <td class="cell-score" data-score="${row.id}">${fmt(rowScore(row))}</td>
-      <td><button class="row-del" data-del="${row.id}">×</button></td>
-    </tr>`;
-  });
-
-  html += `<tr><td colspan="8"><button class="add-row" id="add-row">＋</button></td></tr>`;
-  html += `</tbody></table>`;
-
-  $('#stats-table-wrap').innerHTML = html;
-  renderStatsFooter();
-
-  $('#stats-table-wrap').querySelectorAll('tbody tr[data-id]').forEach((tr) => {
-    tr.querySelectorAll('[data-f]').forEach((el) => {
-      el.addEventListener('change', () => onCellChange(tr.dataset.id, el.dataset.f, el.value));
-    });
-    tr.querySelector('[data-del]').addEventListener('click', () => deleteRow(tr.dataset.id));
-  });
-  $('#add-row').addEventListener('click', addRow);
-}
-
-function onCellChange(id, field, value) {
-  const rows = getRows();
-  const row = rows.find((r) => r.id === id);
-  if (!row) return;
-  row[field] = field === 'quantity' ? (value === '' ? '' : Number(value)) : value;
-  saveRows(rows);
-  const scoreCell = document.querySelector(`[data-score="${id}"]`);
-  if (scoreCell) scoreCell.textContent = fmt(rowScore(row));
-  renderStatsFooter();
-}
-
-function addRow() {
-  const rows = getRows();
-  const cfg = getScoreConfig();
-  rows.push({
-    id: uid(),
-    startDate: '',
-    needShoot: '无需',
-    doneDate: '',
-    operator: '',
-    type: cfg.length ? cfg[0].type : '',
-    quantity: ''
-  });
-  saveRows(rows);
-  renderStats();
-}
-
-function deleteRow(id) {
-  saveRows(getRows().filter((r) => r.id !== id));
-  renderStats();
-}
-
-function renderStatsFooter() {
-  const rows = getRows();
-  const sumQty = rows.reduce((s, r) => s + (Number(r.quantity) || 0), 0);
-  const sumScore = rows.reduce((s, r) => s + rowScore(r), 0);
-  $('#stats-footer').innerHTML =
-    `<span class="sum-item">数量求和<b>${fmt(sumQty)}</b></span>` +
-    `<span class="sum-item">分数求和<b>${fmt(sumScore)}</b></span>`;
-}
-
-// 计分设置弹窗
-function openScoreSettings() {
-  const cfg = getScoreConfig();
-  const rowsHtml = cfg.map((c) => `
-    <div class="score-row">
-      <input type="text" class="s-type" value="${esc(c.type)}" placeholder="项目类型">
-      <input type="number" step="0.01" min="0" class="s-score" value="${c.score}" placeholder="分值">
-      <button class="icon-btn danger s-del" title="删除">×</button>
-    </div>`).join('');
-
-  openModal('计分设置', `
-    <p style="color:#6b7280;font-size:12px;margin-bottom:12px;">分数 = 项目类型分值 × 数量；未列出的类型按 0 计算。</p>
-    <div id="score-rows">${rowsHtml}</div>
-    <button class="btn btn-ghost" id="s-add">＋ 添加类型</button>
-    <div class="modal-actions" style="margin-top:16px;">
-      <button class="btn-cancel" id="s-cancel">取消</button>
-      <button class="btn btn-primary" id="s-save">保存</button>
-    </div>`);
-
-  $('#s-cancel').addEventListener('click', closeModal);
-  $('#s-add').addEventListener('click', () => {
-    const div = document.createElement('div');
-    div.className = 'score-row';
-    div.innerHTML = `<input type="text" class="s-type" placeholder="项目类型"><input type="number" step="0.01" min="0" class="s-score" placeholder="分值"><button class="icon-btn danger s-del" title="删除">×</button>`;
-    $('#score-rows').appendChild(div);
-  });
-  $('#score-rows').addEventListener('click', (e) => {
-    if (e.target.classList.contains('s-del')) e.target.closest('.score-row').remove();
-  });
-  $('#s-save').addEventListener('click', () => {
-    const cfg = [];
-    let ok = true;
-    $('#score-rows').querySelectorAll('.score-row').forEach((r) => {
-      const type = r.querySelector('.s-type').value.trim();
-      const score = Number(r.querySelector('.s-score').value);
-      if (!type || isNaN(score)) { ok = false; return; }
-      cfg.push({ type, score });
-    });
-    if (!ok) { toast('请填完整类型和分值'); return; }
-    saveConfig(cfg);
-    closeModal();
-    renderStats();
-    toast('计分设置已保存');
-  });
-}
-$('#stats-settings').addEventListener('click', openScoreSettings);
-
-// ============================================================
-// 常用文案（点卡片复制到剪贴板）
-// ============================================================
-const getSnippets = () => store.get('snippets', []);
-const saveSnippets = (list) => store.set('snippets', list);
-
-function renderSnippets() {
-  const list = getSnippets();
-  const box = $('#snippets-list');
-  if (!list.length) { box.innerHTML = `<div class="empty">还没有文案，点右上角「＋ 添加」</div>`; return; }
-  box.innerHTML = list.map((s) => `
-    <div class="item" data-copy="${s.id}">
-      <div class="item-title">
-        <span>${esc(s.title || '未命名')}</span>
-        <span class="item-actions">
-          <button class="icon-btn" data-edit="${s.id}">✎</button>
-          <button class="icon-btn danger" data-del="${s.id}">×</button>
-        </span>
-      </div>
-      <div class="item-content">${esc(s.content)}</div>
-    </div>`).join('');
-
-  box.querySelectorAll('[data-copy]').forEach((item) => {
-    item.addEventListener('click', async (e) => {
-      if (e.target.closest('[data-edit]') || e.target.closest('[data-del]')) return;
-      const s = getSnippets().find((x) => x.id === item.dataset.copy);
-      await window.api.copyText(s.content);
-      toast('已复制');
-    });
-  });
-  box.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openSnippetModal(b.dataset.edit)));
-  box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
-    saveSnippets(getSnippets().filter((x) => x.id !== b.dataset.del));
-    renderSnippets();
-  }));
-}
-
-function openSnippetModal(id) {
-  const s = id ? getSnippets().find((x) => x.id === id) : null;
-  openModal(s ? '编辑文案' : '添加文案', `
-    <div class="field"><label>标题</label><input type="text" id="f-title" value="${esc(s?.title || '')}"></div>
-    <div class="field"><label>内容</label><textarea id="f-content">${esc(s?.content || '')}</textarea></div>
-    <div class="modal-actions">
-      <button class="btn-cancel" id="m-cancel">取消</button>
-      <button class="btn btn-primary" id="m-save">保存</button>
-    </div>`);
-  $('#m-cancel').addEventListener('click', closeModal);
-  $('#m-save').addEventListener('click', () => {
-    const title = $('#f-title').value.trim();
-    const content = $('#f-content').value;
-    if (!content) { toast('内容不能为空'); return; }
-    const list = getSnippets();
-    if (s) { const t = list.find((x) => x.id === s.id); t.title = title; t.content = content; }
-    else list.unshift({ id: uid(), title: title || '未命名', content });
-    saveSnippets(list);
-    closeModal(); renderSnippets(); toast('已保存');
-  });
-}
-
-// ============================================================
-// 常用网页（点卡片在浏览器打开）
-// ============================================================
-const getLinks = () => store.get('links', []);
-const saveLinks = (list) => store.set('links', list);
-
-function renderLinks() {
-  const list = getLinks();
-  const box = $('#links-list');
-  if (!list.length) { box.innerHTML = `<div class="empty">还没有网页，点右上角「＋ 添加」</div>`; return; }
-  box.innerHTML = list.map((l) => `
-    <div class="item" data-open="${l.id}">
-      <div class="item-title">
-        <span>${esc(l.name || '未命名')}</span>
-        <span class="item-actions">
-          <button class="icon-btn" data-edit="${l.id}">✎</button>
-          <button class="icon-btn danger" data-del="${l.id}">×</button>
-        </span>
-      </div>
-      <div class="item-content">${esc(l.url)}</div>
-    </div>`).join('');
-
-  box.querySelectorAll('[data-open]').forEach((item) => {
-    item.addEventListener('click', async (e) => {
-      if (e.target.closest('[data-edit]') || e.target.closest('[data-del]')) return;
-      const l = getLinks().find((x) => x.id === item.dataset.open);
-      const ok = await window.api.openUrl(l.url);
-      if (!ok) toast('链接无效');
-    });
-  });
-  box.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openLinkModal(b.dataset.edit)));
-  box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
-    saveLinks(getLinks().filter((x) => x.id !== b.dataset.del));
-    renderLinks();
-  }));
-}
-
-function openLinkModal(id) {
-  const l = id ? getLinks().find((x) => x.id === id) : null;
-  openModal(l ? '编辑网页' : '添加网页', `
-    <div class="field"><label>名称</label><input type="text" id="f-name" value="${esc(l?.name || '')}" placeholder="例如：飞书表格"></div>
-    <div class="field"><label>网址</label><input type="text" id="f-url" value="${esc(l?.url || '')}" placeholder="https://..."></div>
-    <div class="modal-actions">
-      <button class="btn-cancel" id="m-cancel">取消</button>
-      <button class="btn btn-primary" id="m-save">保存</button>
-    </div>`);
-  $('#m-cancel').addEventListener('click', closeModal);
-  $('#m-save').addEventListener('click', () => {
-    const name = $('#f-name').value.trim();
-    let url = $('#f-url').value.trim();
-    if (!url) { toast('网址不能为空'); return; }
-    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-    const list = getLinks();
-    if (l) { const t = list.find((x) => x.id === l.id); t.name = name; t.url = url; }
-    else list.unshift({ id: uid(), name: name || '未命名', url });
-    saveLinks(list);
-    closeModal(); renderLinks(); toast('已保存');
-  });
-}
-
-// ============================================================
-// 备忘
-// ============================================================
-const getMemos = () => store.get('memos', []);
-const saveMemos = (list) => store.set('memos', list);
-
-function renderMemos() {
-  const list = getMemos();
-  const box = $('#memos-list');
-  if (!list.length) { box.innerHTML = `<div class="empty">还没有备忘，点右上角「＋ 添加」</div>`; return; }
-  box.innerHTML = list.map((m) => `
-    <div class="item" data-view="${m.id}">
-      <div class="item-title">
-        <span>${esc(m.title || '未命名')}</span>
-        <span class="item-actions">
-          <button class="icon-btn" data-edit="${m.id}">✎</button>
-          <button class="icon-btn danger" data-del="${m.id}">×</button>
-        </span>
-      </div>
-      <div class="item-content">${esc(m.content)}</div>
-      <div class="item-meta">${esc(m.time || '')}</div>
-    </div>`).join('');
-
-  box.querySelectorAll('[data-view]').forEach((item) => {
-    item.addEventListener('click', (e) => {
-      if (e.target.closest('[data-edit]') || e.target.closest('[data-del]')) return;
-      openMemoModal(item.dataset.view);
-    });
-  });
-  box.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openMemoModal(b.dataset.edit)));
-  box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
-    saveMemos(getMemos().filter((x) => x.id !== b.dataset.del));
-    renderMemos();
-  }));
-}
-
-function openMemoModal(id) {
-  const m = id ? getMemos().find((x) => x.id === id) : null;
-  openModal(m ? '编辑备忘' : '添加备忘', `
-    <div class="field"><label>标题</label><input type="text" id="f-title" value="${esc(m?.title || '')}"></div>
-    <div class="field"><label>内容</label><textarea id="f-content" style="min-height:120px">${esc(m?.content || '')}</textarea></div>
-    <div class="modal-actions">
-      <button class="btn-cancel" id="m-cancel">取消</button>
-      <button class="btn btn-primary" id="m-save">保存</button>
-    </div>`);
-  $('#m-cancel').addEventListener('click', closeModal);
-  $('#m-save').addEventListener('click', () => {
-    const title = $('#f-title').value.trim();
-    const content = $('#f-content').value;
-    if (!content && !title) { toast('内容不能为空'); return; }
-    const list = getMemos();
-    const now = new Date().toLocaleString('zh-CN', { hour12: false });
-    if (m) { const t = list.find((x) => x.id === m.id); t.title = title || '未命名'; t.content = content; t.time = now; }
-    else list.unshift({ id: uid(), title: title || '未命名', content, time: now });
-    saveMemos(list);
-    closeModal(); renderMemos(); toast('已保存');
-  });
-}
-
-// ============================================================
-// 「＋ 添加」按钮
-// ============================================================
-document.querySelectorAll('[data-add]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const kind = btn.dataset.add;
-    if (kind === 'snippets') openSnippetModal(null);
-    if (kind === 'links') openLinkModal(null);
-    if (kind === 'memos') openMemoModal(null);
-  });
-});
-
-// ============================================================
-// 初始化
-// ============================================================
-renderStats();
-renderSnippets();
-renderLinks();
-renderMemos();
-
-// 恢复球的位置
-const savedPos = store.get('ball.pos', null);
-if (Array.isArray(savedPos) && savedPos.length === 2) {
-  window.api.setBallPos(savedPos[0], savedPos[1]);
-}
+const savedPos = readData('ball.pos');
+if (Array.isArray(savedPos) && savedPos.length === 2) bridge.setBallPos(...savedPos);

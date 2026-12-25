@@ -1,0 +1,58 @@
+html { color-scheme:light; }
+body { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto;
+ font-family:"Segoe UI","PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;}
+#stage {position:relative;min-height:0;overflow:hidden;}
+#demo,#demo-copy,#demo-actions,#demo-hint,#demo button,#demo-open {display:flex;align-items:center;}
+#demo {justify-content:space-between; padding:clamp(14px,3.3vh,36px) clamp(18px,3.7vw,66px); color:#1c2039;}
+#demo-copy {gap:9px;}
+#demo-copy strong {font-size:17px; font-weight:650; letter-spacing:.4px; }
+#demo-copy img{width:43px;height:43px; -webkit-user-drag:none; }
+#demo-actions {gap:14px;}
+#demo button,#demo-open {border-radius:11px; min-height:39px; padding:0 16px; font-size:14px;font-weight:500;color:#555b72;gap:7px;}
+#demo button svg{width:16px;height:16px;}
+#demo button:hover { background:#f5f5fc;color:#252644; }
+#demo #demo-toggle,#demo-open { background:#1e2137; color:white; box-shadow:0 2px 4px #13152d15; }
+#demo #demo-toggle:hover,#demo-open:hover {background:#393e63;}
+#demo-hint {
+ justify-content:center;gap:18px;text-align:center;color:#717487; font-size:14px;min-height:clamp(58px,10vh,102px);padding:0 12px;
+}
+#demo-hint span { display:inline-flex;align-items:center;gap:7px; }
+#demo-hint svg {width:17px;height:17px;}
+#demo-hint span+span:before{content:'';width:1px;height:12px;background:#d6d8e5;margin-right:12px;}
+#demo-open {place-self:center;}
+#stage #panel {
+ inset:50% auto auto 50%;width:min(922px,100% - 16px); height:min(824px,100% - 16px);
+ translate:-50% -50%;box-shadow:0 10px 44px #1f295114, 0 1px 3px #1f295106;
+}
+body:has(#panel:not([hidden])) #demo, body:has(#panel:not([hidden])) #demo-hint {display:none;}
+body:has(#panel:not([hidden])) {grid-template-rows:minmax(0,1fr);}
+#ball { --rest:1.65; }
+#ball:not(.radial) .ball {overflow:visible;}
+@media(max-width:640px) {
+ #demo-actions { gap:6px; }
+ #demo-copy {gap:5px;}
+ #demo button {min-height:36px;padding:0 11px; font-size:13px;}
+ #demo-copy img{width:34px;height:34px;}
+ #demo-copy strong{font-size:15px;}
+ #demo-hint {font-size:13px;gap:10px;}
+ #demo-hint span+span:before{margin-right:4px;}
+ #demo-hint svg {width:14px;height:14px;}
+ #demo-hint span{gap:4px;}
+ #ball {--rest:1.28;}
+}
+@media(max-width:420px) {
+ #demo {padding-inline:12px;}
+ #demo button {min-height:34px;padding-inline:9px;font-size:12px;}
+ #demo-actions {gap:2px;}
+ #demo-hint {font-size:12px;}
+ #demo-hint svg {display:none;}
+ #demo-copy strong{font-size:14px;}
+}
+/* 紧凑高度下保持黑洞与菜单的间距 */
+@media(max-height:480px){ #ball { --rest:1.28; } }
+@media(max-height:520px){
+ #demo {padding-block:6px;}
+ #demo-hint {display:none;}
+ body {grid-template-rows:auto minmax(0,1fr);}
+}
+@media(max-width:345px){#demo-copy img{display:none;}}

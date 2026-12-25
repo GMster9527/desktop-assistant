@@ -11,3 +11,9 @@ Thumbs.db
 
 # 本地数据（个人数据不入库）
 data/
+
+# 本地备份与开发环境
+/desktop-assistant-*.json
+.env
+.env.*
+!.env.example

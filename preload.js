@@ -10,12 +10,13 @@ contextBridge.exposeInMainWorld('api', {
   showPanel: () => ipcRenderer.invoke('window-show-panel'),
   toggleOnTop: () => ipcRenderer.invoke('window-toggle-ontop'),
   toggleMode: () => ipcRenderer.invoke('window-toggle-mode'),
-  beginDrag: () => ipcRenderer.invoke('ball-begin-drag'),
+  beginDrag: (left, top, fromMenu = false) => ipcRenderer.invoke('ball-begin-drag', left, top, fromMenu),
   endDrag: () => ipcRenderer.send('ball-end-drag'),
   getBallPos: () => ipcRenderer.invoke('ball-get-pos'),
   setBallPos: (x, y) => ipcRenderer.send('ball-set-pos', x, y),
   openBallMenu: () => ipcRenderer.invoke('ball-menu-open'),
   closeBallMenu: () => ipcRenderer.invoke('ball-menu-close'),
   ballContextMenu: () => ipcRenderer.send('ball-context-menu'),
+  onBallMenuLayout: (cb) => ipcRenderer.on('ball-menu-layout', (e, layout) => cb(layout)),
   onModeChanged: (cb) => ipcRenderer.on('mode-changed', (e, m) => cb(m))
 });

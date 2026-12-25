@@ -1,0 +1,175 @@
+// 在项目根目录运行 npm exec electron ./tests/smoke.cjs。
+// 使用临时数据目录。模拟托盘单击和快捷键触发，不注册系统级快捷键。
+const { app, Tray, globalShortcut } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: pause } = require('node:timers/promises');
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-test-'));
+app.setPath('userData', profile);
+app.setPath('sessionData', profile);
+app.once('quit', () => {
+  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); }
+  catch { console.warn('临时测试目录正在使用，可在退出后删除', profile); }
+});
+
+let tray, shortcut;
+const setTip = Tray.prototype.setToolTip;
+Tray.prototype.setToolTip = function (...args) {
+  tray = this;
+  return setTip.apply(this, args);
+};
+globalShortcut.register = (accelerator, callback) => {
+  assert.equal(accelerator, 'CommandOrControl+Alt+A');
+  shortcut = callback;
+  return true;
+};
+
+async function check(win) {
+  const wc = win.webContents;
+  const read = expression => wc.executeJavaScript(expression, true);
+  const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const click = selector => read(query(selector) + '.click()');
+  const fill = (selector, value) => read(`(() => {
+    const input = ${query(selector)};
+    input.value = ${JSON.stringify(value)};
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const until = async (test, action) => {
+    const stop = Date.now() + 4000;
+    while (Date.now() < stop) {
+      if (await test()) return;
+      await pause(40);
+    }
+    throw new Error('等待超时 ' + action);
+  };
+  const visible = selector => read('!!' + query(selector) + '?.getClientRects().length');
+  const ball = () => win.isVisible() && visible('#ball-button');
+  const panel = () => win.isVisible() && visible('#panel');
+  const submit = () => click('#modal button[type=submit]');
+  const score = () => read('document.querySelector("#total-score").textContent');
+  const rows = () => read('JSON.parse(localStorage.getItem("stats.rows") || "[]")');
+  const scene = () => read('document.querySelector(".climb").dataset.scene');
+
+  await until(ball, '启动悬浮球');
+  assert.equal(await read('typeof require'), 'undefined');
+  assert.equal(await read('typeof window.api.showPanel'), 'function');
+  assert.equal(await read('document.querySelector("#ball-button img").naturalWidth > 0'), true);
+  const origin = await read('window.api.getBallPos()');
+  assert.ok(win.isAlwaysOnTop(), '悬浮球应置顶');
+  // 真实鼠标事件经过预加载桥，触发主进程展开窗口。
+  const center = win.getSize().map(size => Math.round(size / 2));
+  for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) {
+    wc.sendInputEvent({ type, x: center[0], y: center[1], button: 'left', clickCount: 1 });
+  }
+  await until(panel, '点击悬浮球');
+  assert.equal(win.isAlwaysOnTop(), false);
+  await click('#btn-pin');
+  await until(() => win.isAlwaysOnTop(), '面板置顶');
+  await click('#btn-pin');
+  await until(() => !win.isAlwaysOnTop(), '取消置顶');
+  console.log('✓ 悬浮球启动、预加载桥、展开面板和置顶切换');
+
+  if (await visible('#clear-sample')) { await click('#clear-sample'); await submit(); }
+  assert.equal((await rows()).length, 0, '需要使用独立测试数据');
+  await click('#add-row');
+  await fill('[data-f=quantity]', '10');
+  assert.equal(await score(), '6.5');
+  await fill('[data-f=type]', '宠物视频');
+  assert.equal(await score(), '20');
+  await click('#goal-action');
+  await fill('#goal', '40');
+  await submit();
+  assert.equal(await read('document.querySelector("#completion").textContent'), '50%');
+
+  await click('#style-trigger');
+  const themes = await read('Array.from(document.querySelectorAll("#modal [data-art]"), el => el.dataset.art)');
+  assert.equal(new Set(themes).size, 6);
+  for (const id of themes) {
+    if (!(await visible('#modal'))) await click('#style-trigger');
+    await click('[data-art="' + id + '"]');
+    assert.equal(await scene(), id);
+    assert.equal(await score(), '20');
+    assert.ok(await read('document.querySelector("#hike #route").getTotalLength() > 0'));
+    assert.ok(await read('document.querySelector("#climber").children.length > 0'));
+  }
+  await click('#btn-theme');
+  assert.equal(await read('document.documentElement.dataset.theme'), 'dark');
+  await click('#btn-theme');
+  assert.equal(await read('document.documentElement.dataset.theme'), 'light');
+  console.log('✓ 计分、目标、明暗模式与六种进度样式', themes.join(', '));
+
+  await click('#operator-settings');
+  await fill('#op-rows input', '测试甲');
+  await submit();
+  await fill('[data-f=operator]', '测试甲');
+  await click('#operator-settings');
+  await fill('#op-rows input', '测试乙');
+  await submit();
+  assert.equal((await rows())[0].operator, '测试甲');
+  assert.equal(await read(query('[data-f=operator]') + '.value'), '测试甲');
+  await fill('[data-f=operator]', '测试乙');
+  assert.equal((await rows())[0].operator, '测试乙');
+
+  const originalDate = (await rows())[0].startDate;
+  await click('[data-datefield=doneDate]');
+  await click('[data-date="' + originalDate.slice(0,7) + '-28"]');
+  assert.equal((await rows())[0].doneDate, originalDate.slice(0,7) + '-28');
+  await click('[data-datefield=doneDate]');
+  await click('[data-clear]');
+  assert.equal((await rows())[0].doneDate, '');
+  await click('[data-datefield=startDate]');
+  await click('.date-popover [data-step="1"]');
+  await click('.date-popover [data-date$="-01"]:not(.cal-other)');
+  const shifted = (await rows())[0];
+  assert.notEqual(shifted.startDate.slice(0,7), originalDate.slice(0,7));
+  assert.equal(shifted.month, shifted.startDate.slice(0,7));
+  assert.equal(await score(), '20');
+  await click('#prev-month');
+  assert.equal(await score(), '0');
+  await click('#next-month');
+  assert.equal(await score(), '20');
+  console.log('✓ 运营改名与历史保留、日历选取和清除、跨月统计');
+
+  await click('#btn-close');
+  await until(ball, 'X 收起面板');
+  assert.deepEqual(await read('window.api.getBallPos()'), origin);
+  assert.ok(win.isAlwaysOnTop());
+  await click('#ball-button');
+  await until(panel, '重新展开');
+  assert.equal(await score(), '20');
+  assert.equal(await scene(), themes.at(-1));
+  shortcut();
+  await until(ball, '快捷键收起');
+  wc.sendInputEvent({ type: 'mouseMove', x: center[0], y: center[1] });
+  await until(() => visible('[data-quick=hide]'), '悬停展开快捷菜单');
+  await pause(650);
+  const rect = await read('document.querySelector("#ball-button").getBoundingClientRect().toJSON()');
+  const [x,y] = win.getPosition();
+  assert.ok(Math.abs(x + rect.x + rect.width/2 - origin[0] - 32) < 2, '悬浮球横向锚点');
+  assert.ok(Math.abs(y + rect.y + rect.height/2 - origin[1] - 32) < 2, '悬浮球纵向锚点');
+  await click('[data-quick=hide]');
+  await until(() => !win.isVisible(), '隐藏到托盘');
+  assert.equal(win.isDestroyed(), false);
+  tray.emit('click');
+  await until(panel, '托盘单击恢复');
+  assert.equal(win.isAlwaysOnTop(), false);
+  assert.equal(await score(), '20');
+  console.log('✓ X 收起、重开、快捷键、悬停锚点、托盘隐藏与恢复');
+}
+
+const fail = error => { console.error(error); app.exit(1); };
+process.on('uncaughtException', fail);
+process.on('unhandledRejection', fail);
+setTimeout(() => fail(new Error('冒烟测试运行超时')), 30000);
+app.once('browser-window-created', (_, win) => {
+  const wc = win.webContents;
+  wc.on('console-message', (_, level, message) => {
+    if (level >= 3) fail(new Error(message));
+  });
+  wc.once('did-finish-load', () => check(win).then(() => app.exit(0), fail));
+});
+require('../main.js');
