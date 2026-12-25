@@ -2,6 +2,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  getBaiduStatus: () => ipcRenderer.invoke('baidu-status'),
+  saveBaiduSettings: ({ appid, secret }) => ipcRenderer.invoke('baidu-save', { appid, secret }),
+  clearBaiduSettings: () => ipcRenderer.invoke('baidu-clear'),
+  translateBaidu: ({ id, text, from, to }) => ipcRenderer.invoke('baidu-translate', { id, text, from, to }),
+  cancelBaidu: id => ipcRenderer.send('baidu-cancel', id),
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
   openUrl: (url) => ipcRenderer.invoke('open-url', url),
   minimize: () => ipcRenderer.invoke('window-minimize'),

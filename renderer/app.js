@@ -5,7 +5,7 @@ const uid = () => crypto.randomUUID();
 const bridge = window.api;
 const modules = { stats: '需求统计', snippets: '常用文案', links: '常用网页', memos: '随手备忘', translate:'中英翻译' };
 const defaults = {
-  'stats.scene': 'peak',
+  'stats.scene': 'peak', 'translate.online': false,
   'stats.config': [
     { type: '常规视频', score: 0.65 },
     { type: '宠物视频', score: 2 },

@@ -177,6 +177,7 @@ function desktop(sample) {
   function showExample() {
     clearTimeout(autoShow)
     if (modal.open) closeModal()
+    if (location.hash==='#translate') { openPanel('translate'); return }
     if (location.hash==='#styles'||location.hash==='#stats') {
       openPanel('stats')
       if(location.hash==='#styles') byID('style-trigger').click()

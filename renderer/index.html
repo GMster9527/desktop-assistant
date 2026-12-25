@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.mymemory.translated.net; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>桌面私人助理</title>
   <link rel="stylesheet" href="styles.css">
@@ -95,26 +95,35 @@
         <div id="items"></div>
       </section>
       <section id="view-translate" class="view" aria-label="中英翻译" hidden>
-        <div class="lang-tools">
-          <span id="source-name">简体中文</span>
-          <button id="swap-lang" data-icon="swap" title="交换语言和文本"></button>
-          <span id="target-name">英语</span>
+        <div class="live-bar">
+          <label class="live-mode" title="仅启用后将原文发送至百度">
+            <input type="checkbox" id="translate-online" disabled>
+            <span class="toggle-track" aria-hidden="true"></span>
+            百度实时翻译
+          </label>
+          <div class="lang-tools">
+            <span id="source-name">简体中文</span>
+            <button id="swap-lang" data-icon="swap" title="交换语言和文本"></button>
+            <span id="target-name">英语</span>
+          </div>
+          <button id="baidu-settings" data-icon="sliders" class="btn secondary" aria-haspopup="dialog">百度设置</button>
         </div>
         <div class="translation-card">
           <div class="translate-line"><label for="source-text">原文</label>
             <button id="clear-text" class="text-action">清空</button>
           </div>
-          <textarea id="source-text" maxlength="1000" placeholder="在这里输入或粘贴中文、英文…" spellcheck="false"></textarea>
+          <textarea id="source-text" maxlength="1000" placeholder="输入或粘贴中文、英文，停笔后自动翻译…" spellcheck="false"></textarea>
           <div class="translate-line">
             <button id="try-text" class="text-action">试用例句</button>
             <span id="characters">0 / 1000</span>
           </div>
         </div>
         <div class="translate-actions">
-          <button class="btn primary" data-icon="translate" id="do-translate">本地翻译</button>
-          <button class="btn secondary" id="use-network">联网翻译</button>
-          <button class="btn secondary" id="cancel-text" hidden>取消</button>
-          <span id="translate-state" role="status"></span>
+          <span class="live-light" aria-hidden="true"></span>
+          <span id="translate-state" role="status" aria-live="polite"></span>
+          <button class="text-action" id="auto-language" hidden>恢复自动识别</button>
+          <button class="text-action" id="model-download" hidden>下载本地语言包</button>
+          <button class="text-action" id="cancel-text" hidden>取消</button>
         </div>
         <div class="translation-card out">
           <div class="translate-line"><label for="target-text">译文</label>
@@ -122,7 +131,7 @@
           </div>
           <textarea id="target-text" readonly placeholder="翻译结果会显示在这里"></textarea>
         </div>
-        <p class="translate-note">仅点击「联网翻译」时，原文会发送至 MyMemory。请勿发送敏感信息。</p>
+        <p class="translate-note" id="translate-notice">本地模式下原文不会上传。可在「百度设置」中启用联网实时翻译。</p>
       </section>
 
     </main>

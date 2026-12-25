@@ -17,3 +17,5 @@ data/
 .env
 .env.*
 !.env.example
+baidu-translate.bin
+baidu-translate.bin.*

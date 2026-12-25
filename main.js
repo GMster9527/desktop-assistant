@@ -1,6 +1,9 @@
 // 主进程：悬浮球 + 面板 + 系统托盘（后台运行）+ 快捷菜单 + 开机自启
-const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut, safeStorage } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
+const { createBaiduTranslator } = require('./baidu');
+const { createBaiduSettings } = require('./baidu-settings');
 
 let mainWindow = null;
 let tray = null;
@@ -38,6 +41,65 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => showPanel());
 
+  // 只允许本机应用的主页面发起请求。配置只向渲染层返回状态，密钥不能回读。
+  const translator = createBaiduTranslator();
+  let preferences, activeTranslation;
+
+  function fromAssistant(event) {
+    return !!mainWindow && !mainWindow.isDestroyed() &&
+      event.sender === mainWindow.webContents && event.senderFrame === event.sender.mainFrame &&
+      event.senderFrame.url === pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).href;
+  }
+
+  function stopTranslation(id) {
+    if (activeTranslation && (id === undefined || activeTranslation.id === id)) {
+      activeTranslation.controller.abort();
+      activeTranslation = null;
+    }
+  }
+
+  ipcMain.handle('baidu-status', event => {
+    if (!fromAssistant(event)) return { configured: false };
+    return preferences.status();
+  });
+
+  for (const action of ['save', 'clear']) {
+    ipcMain.handle('baidu-' + action, (event, config) => {
+      if (!fromAssistant(event)) return { error: '请从应用内设置百度翻译' };
+      stopTranslation();
+      try {
+        return preferences[action](config);
+      } catch (error) {
+        return { error: error.message };
+      }
+    });
+  }
+
+  ipcMain.on('baidu-cancel', (event, id) => {
+    if (fromAssistant(event) && Number.isSafeInteger(id)) stopTranslation(id);
+  });
+
+  ipcMain.handle('baidu-translate', async (event, request) => {
+    if (!fromAssistant(event) || mode !== 'panel' || !mainWindow.isVisible()) return { cancelled: true };
+    const { id, text, from, to } = request || {};
+    if (!Number.isSafeInteger(id)) return { error: '请求无效' };
+    stopTranslation();
+    const account = preferences.credentials();
+    if (!account) return { error: '请先配置百度翻译' };
+    const controller = new AbortController();
+    activeTranslation = { id, controller };
+    try {
+      const result = await translator.translate({ text, from, to, ...account, signal: controller.signal });
+      return controller.signal.aborted ? { cancelled: true } : { text: result };
+    } catch (error) {
+      if (controller.signal.aborted || error.name === 'AbortError') return { cancelled: true };
+      return { error: error.message };
+    } finally {
+      if (activeTranslation?.controller === controller) activeTranslation = null;
+    }
+  });
+
+
   function createWindow() {
     const wa = screen.getPrimaryDisplay().workArea;
     mainWindow = new BrowserWindow({
@@ -62,6 +124,10 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.webContents.on('did-finish-load', () => {
       if (mode === 'panel') mainWindow?.webContents.send('mode-changed', mode);
     });
+    mainWindow.webContents.on('will-navigate', event => event.preventDefault());
+    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    mainWindow.webContents.on('render-process-gone', () => stopTranslation());
+    mainWindow.on('hide', () => stopTranslation());
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
     const x = wa.x + wa.width - BALL - 24;
     const y = wa.y + wa.height - BALL - 44;
@@ -115,6 +181,7 @@ if (!app.requestSingleInstanceLock()) {
       mainWindow.setSkipTaskbar(false);
       mode = 'panel';
     } else {
+      stopTranslation();
       restoreBall();
       mainWindow.setAlwaysOnTop(true);
       mainWindow.setSkipTaskbar(true);
@@ -266,6 +333,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    preferences = createBaiduSettings({ safeStorage, directory: app.getPath('userData') });
     openAtLogin = app.getLoginItemSettings().openAtLogin;
     createWindow();
     createTray();
@@ -279,7 +347,7 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
 
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('will-quit', () => { stopTranslation(); globalShortcut.unregisterAll(); });
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
