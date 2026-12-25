@@ -13,14 +13,15 @@ async function collectRuiku(status, progress, aborted) {
     return s.visibility === 'visible' && s.opacity !== '0' && !el.closest('[hidden],[aria-hidden="true"]');
   };
   const text = el => (el?.innerText || '').replace(/\s+/g,' ').trim();
-  const compact = el => text(el).replace(/\s/g,'');
+  // Layui 可在标题里放入图标字体，忽略私用区图标，保留业务列原文。
+  const compact = el => text(el).replace(/[\s\u200b\ue000-\uf8ff]/g,'');
   const listed = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
   const selected = el => !!el && (el.matches('.active,.selected,.current,.layui-this,.is-active,.is-checked,.checked,.layui-form-radioed,.ant-radio-wrapper-checked,.ant-tabs-tab-active,[aria-selected=true],[aria-checked=true],[aria-current=page],:checked') ||
     listed(el,':checked,[aria-selected=true],[aria-checked=true],.active,.is-active,.is-checked,.layui-form-radioed').length>0);
   const tabMatch = el => /^(待提交|待审核|审核失败|审核通过|已作废|全部)(?:[(（]([\d,，]+)[)）])?$/.exec(compact(el));
   function tabs(doc) {
     const groups = new Map();
-    for (const el of listed(doc,'li,button,a,[role=tab],.layui-tab-title>*,.el-tabs__item,.ant-tabs-tab')) {
+    for (const el of listed(doc,'li,button,a,[role=tab],[role=tablist]>*,.layui-tab-title>*,.el-tabs__item,.ant-tabs-tab')) {
       const m = tabMatch(el);
       if (!m) continue;
       const root = el.parentElement;
@@ -88,7 +89,7 @@ async function collectRuiku(status, progress, aborted) {
           if (tr.cells.length===1 && /无记录|暂无|无匹配|没有找到|没有记录|无数据|没有数据|no (?:matching|data|records)/i.test(text(tr))) { empty=true; continue; }
           if (tr.cells.length!==h.cells.length) {malformed++;continue;}
           const row=columns.map(c=>visible(tr.cells[c.i])?text(tr.cells[c.i]):'');
-          row[id]=row[id].replace(/任务流程\s*$/,'').trim();
+          row[id]=row[id].replace(/[\ue000-\uf8ff]/g,'').replace(/任务流程\s*$/,'').trim();
           if (!row[id]) {malformed++;continue;}
           rows.push(row);
         }
@@ -163,10 +164,26 @@ async function collectRuiku(status, progress, aborted) {
     fail('无法确认「'+status+'」的新表格已加载，请检查页签、加载情况与分页。');
   }
   guard();
-  const docs=sources(document);
-  if (docs.length!==1) fail('请打开锐酷 ERP「设计 → 所有任务」，只显示一个任务列表。');
-  const doc=docs[0], first=control(doc), prior=table(doc);
-  if (!prior) fail('未找到需求编号和任务类型表头，请等待任务列表加载。');
+  // 主窗口就绪后，任务 iframe 和 Bootstrap 表头还可能异步加载。
+  // 等待期间不切页不刷新，每次都重新核对可见列表和个人范围。
+  const deadline=Date.now()+3600;
+  let doc, first, prior;
+  for (;;) {
+    guard();
+    const docs=sources(document);
+    if (docs.length>1) fail('发现多个任务列表，请在「所有任务」只保留一个可见列表。');
+    doc=docs[0];
+    if (doc) {
+      first=control(doc);
+      prior=table(doc);
+      if (prior) break;
+    }
+    if (Date.now()>=deadline) {
+      if (!doc) fail('未识别六个状态页签，请在「设计 → 所有任务」搜索并等列表显示后重试。');
+      fail('已找到六个状态页签。请在「所有任务」显示需求编号、任务类型和需求名称列后重试。');
+    }
+    await wait(180);
+  }
   const refresh=first.on && refreshControl(prior);
   if (!first.on) click(first.target);
   else if (refresh) click(refresh);

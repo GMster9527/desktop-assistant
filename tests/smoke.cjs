@@ -15,7 +15,8 @@ app.once('quit', () => {
   catch { console.warn('临时测试目录正在使用，可在退出后删除', profile); }
 });
 
-let tray, shortcut;
+const fixed = process.platform === 'win32' || process.platform === 'linux';
+let tray, shortcut, shape;
 const setTip = Tray.prototype.setToolTip;
 Tray.prototype.setToolTip = function (...args) {
   tray = this;
@@ -47,8 +48,8 @@ async function check(win) {
     throw new Error('等待超时 ' + action);
   };
   const visible = selector => read('!!' + query(selector) + '?.getClientRects().length');
-  const ball = () => win.isVisible() && visible('#ball-button');
-  const panel = () => win.isVisible() && visible('#panel');
+  const ball = () => win.isVisible() && read('document.querySelector("#ball-button").checkVisibility({checkVisibilityCSS:true})');
+  const panel = () => win.isVisible() && read('document.querySelector("#panel").checkVisibility({checkVisibilityCSS:true})');
   const submit = () => click('#modal button[type=submit]');
   const score = () => read('document.querySelector("#total-score").textContent');
   const rows = () => read('JSON.parse(localStorage.getItem("stats.rows") || "[]")');
@@ -61,11 +62,21 @@ async function check(win) {
   const origin = await read('window.api.getBallPos()');
   assert.ok(win.isAlwaysOnTop(), '悬浮球应置顶');
   // 真实鼠标事件经过预加载桥，触发主进程展开窗口。
-  const center = win.getSize().map(size => Math.round(size / 2));
+  const anchor = () => read(`(() => {
+    const rect = document.querySelector('#ball-button').getBoundingClientRect();
+    return [rect.x + rect.width / 2, rect.y + rect.height / 2].map(Math.round);
+  })()`);
+  const center = await anchor();
+  // 跨 DIP 与物理像素时，系统可能对窗口位置进行 1 像素的取整。
+  const pos = win.getPosition();
+  assert.ok(origin.every((v, i) => Math.abs(v + 32 - (pos[i] + center[i])) < 2));
+  const clipped = [{ x: center[0] - 32, y: center[1] - 32, width: 64, height: 64 }];
+  if (fixed) assert.deepEqual(shape, clipped, '只接收悬浮球区域的点击');
   for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) {
     wc.sendInputEvent({ type, x: center[0], y: center[1], button: 'left', clickCount: 1 });
   }
   await until(panel, '点击悬浮球');
+  if (fixed) assert.deepEqual(shape, [], '面板应完整显示');
   assert.equal(win.isAlwaysOnTop(), false);
   await click('#btn-pin');
   await until(() => win.isAlwaysOnTop(), '面板置顶');
@@ -148,8 +159,29 @@ async function check(win) {
   assert.equal(await scene(), themes.at(-1));
   shortcut();
   await until(ball, '快捷键收起');
+  const canvas = win.getBounds();
+  if (fixed) {
+    assert.deepEqual(shape, clipped);
+    assert.deepEqual(await anchor(), center);
+  }
   wc.sendInputEvent({ type: 'mouseMove', x: center[0], y: center[1] });
   await until(() => visible('[data-quick=tasks]'), '悬停展开快捷菜单');
+  if (fixed) {
+    assert.deepEqual(shape, []);
+    for (let i = 0; i < 12; i++) {
+      assert.deepEqual(win.getBounds(), canvas, '悬停期间原生窗口不缩放或移动');
+      assert.deepEqual(await anchor(), center, '菜单动画中球心保持固定');
+      await pause(22);
+    }
+    await read("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))");
+    await until(async () => !await visible('[data-quick=tasks]'), 'Esc 收起');
+    await until(() => shape?.length === 1, '恢复悬浮球交互区域');
+    assert.deepEqual(shape, clipped);
+    assert.deepEqual(win.getBounds(), canvas);
+    assert.deepEqual(await anchor(), center);
+    await read("document.querySelector('#ball-button').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight',bubbles:true}))");
+    await until(() => visible('[data-quick=tasks]'), '方向键重新展开快捷菜单');
+  }
   await pause(650);
   const rect = await read('document.querySelector("#ball-button").getBoundingClientRect().toJSON()');
   const [x,y] = win.getPosition();
@@ -172,6 +204,13 @@ process.on('uncaughtException', fail);
 process.on('unhandledRejection', fail);
 setTimeout(() => fail(new Error('冒烟测试运行超时')), 30000);
 app.once('browser-window-created', (_, win) => {
+  if (fixed) {
+    const setShape = win.setShape.bind(win);
+    win.setShape = rects => {
+      setShape(rects);
+      shape = rects;
+    };
+  }
   const wc = win.webContents;
   wc.on('console-message', (_, level, message) => {
     if (level >= 3) fail(new Error(message));

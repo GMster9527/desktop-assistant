@@ -55,7 +55,9 @@ async function isolatedWorldTest() {
       const s = session.fromPartition(name, opts);
       s.protocol.handle('https', req => {
         const shell = '<!doctype html><iframe width="900" height="540" src="/tasks"></iframe>';
-        const html = new URL(req.url).pathname === '/index' ? shell : page;
+        const pathname = new URL(req.url).pathname;
+        const html = pathname === '/login' ? '<button onclick="location.replace(\'/index\')">Continue</button>'
+          : pathname === '/index' ? shell : page;
         return new Response(html, { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
       });
       return s;
@@ -63,6 +65,12 @@ async function isolatedWorldTest() {
   });
   assert.deepEqual(await h.open(), { ok: true });
   const [win] = BrowserWindow.getAllWindows();
+  assert.equal(win.webContents.getURL(), 'https://shopifymgr.doub8.com/login');
+  h.cmd({ kind: 'read', status: '待提交', id: 4 });
+  assert.match(h.events.pop().message, /请登录/);
+  const loaded = new Promise(resolve => win.webContents.once('did-finish-load', resolve));
+  await win.webContents.executeJavaScript('document.querySelector("button").click()');
+  await loaded;
   if (win.webContents.isLoadingMainFrame()) await new Promise(resolve => win.webContents.once('did-stop-loading', resolve));
   h.cmd({ kind: 'read', status: '待提交', id: 1 });
   const visible = await win.webContents.executeJavaScript('!!(globalThis.erpRead || globalThis.api || globalThis.require)');
@@ -88,7 +96,7 @@ if (process.versions.electron) {
 } else {
   const test = require('node:test');
 
-  function simulated() {
+  function simulated(load) {
     let win, partition;
     class Window extends EventEmitter {
       constructor(opts) {
@@ -106,10 +114,10 @@ if (process.versions.electron) {
         });
         this.calls = [];
       }
-      loadURL(url) { this.url = url; }
+      loadURL(url) { this.url = url; return load?.(this); }
       isDestroyed() { return this.closed; }
       isMinimized() { return false; }
-      show() {}
+      show() { this.shown = true; }
       focus() { this.focused = true; }
       destroy() { this.closed = true; this.emit('closed'); }
     }
@@ -135,7 +143,7 @@ if (process.versions.electron) {
     assert.equal(h.window, undefined);
     assert.equal((await h.open()).ok, true);
     const w = h.window;
-    assert.equal(w.url, 'https://shopifymgr.doub8.com/index');
+    assert.equal(w.url, 'https://shopifymgr.doub8.com/login');
     const pref = w.opts.webPreferences;
     assert.equal(pref.preload, undefined);
     assert.ok(pref.sandbox && pref.contextIsolation && !pref.nodeIntegration && pref.webSecurity);
@@ -164,6 +172,7 @@ if (process.versions.electron) {
     t.after(h.bridge.dispose);
     await h.open();
     const w = h.window, read = { kind: 'read', status: '全部', id: 1 };
+    w.url = 'https://shopifymgr.doub8.com/index';
     h.cmd(read, {});
     h.cmd({ ...read, status: '自定义' });
     h.cmd({ ...read, id: '1' });
@@ -184,6 +193,7 @@ if (process.versions.electron) {
   test('取消与断开后丢弃旧任务，释放 IPC 监听', async () => {
     const h = simulated();
     await h.open();
+    h.window.url = 'https://shopifymgr.doub8.com/index';
     h.cmd({ kind: 'ping' });
     h.cmd({ kind: 'read', status: '待审核', id: 7 });
     h.cmd({ kind: 'cancel', id: 6 });
@@ -194,5 +204,50 @@ if (process.versions.electron) {
     h.bridge.dispose();
     assert.equal(h.ipcMain.listenerCount('erp-command'), 0);
     assert.equal(h.ipcMain['erp-open'], undefined);
+  });
+
+  test('直接打开登录入口，站内跳转未提交时不销毁窗口或提前开放读取', async t => {
+    let times = 0;
+    const h = simulated(w => {
+      times++;
+      assert.equal(w.url, 'https://shopifymgr.doub8.com/login');
+      w.url = '';
+      w.webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', '', true);
+      return Promise.reject({ code: 'ERR_ABORTED', errno: -3 });
+    });
+    t.after(h.bridge.dispose);
+    const pending = h.open(), other = h.open();
+    await pause(5);
+    const w = h.window;
+    assert.equal(times, 1);
+    assert.ok(!w.closed && !w.shown);
+    w.url = 'https://shopifymgr.doub8.com/index';
+    w.webContents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', '', false);
+    w.webContents.emit('dom-ready');
+    assert.deepEqual(await Promise.all([pending, other]), [{ok:true}, {ok:true}]);
+    assert.ok(w.shown);
+    assert.equal(w.webContents.listenerCount('dom-ready'), 0);
+  });
+
+  test('登录失败区分域名、证书、拒绝访问和不安全跳转，重新打开能恢复', async t => {
+    const cases = ['ERR_NAME_NOT_RESOLVED','ERR_CERT_DATE_INVALID','HTTP_403','ERP_ORIGIN','ERP_CLOSED'];
+    let index = 0;
+    const h = simulated(w => {
+      const code = cases[index++];
+      if (code === 'ERP_CLOSED') return w.destroy();
+      if (code === 'ERP_ORIGIN') return w.webContents.emit('will-redirect',
+        { preventDefault() {} }, 'http://shopifymgr.doub8.com/login');
+      if (code === 'HTTP_403') return w.webContents.emit('did-navigate', {}, w.url, 403);
+      if (code) throw Object.assign(new Error('private-url?login=user'), { code });
+    });
+    t.after(h.bridge.dispose);
+    for (const expected of cases) {
+      const result = await h.open();
+      assert.equal(result.ok, false);
+      assert.equal(result.code, expected);
+      assert.ok(result.message.includes(expected) && !result.message.includes('private-url'));
+      assert.ok(h.window.closed && h.session.cleared);
+    }
+    assert.equal((await h.open()).ok, true);
   });
 }

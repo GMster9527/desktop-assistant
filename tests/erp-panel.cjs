@@ -18,7 +18,9 @@ const rows = keys.slice(0,5).filter(k=>counts[k]).map((k,i)=>
   ['TASK0'+i,'方案'+i,'发布人'+k,'常规视频（条）','2026-12-25','当前任务数：8',k,'进行中']);
 const requests = [];
 let slow = false, fail = false;
-ipcMain.handle('erp-open',()=>({ok:true}));
+let openCount = 0;
+ipcMain.handle('erp-open',()=>++openCount === 1 ?
+  {ok:false, message:'无法解析锐酷域名（ERR_NAME_NOT_RESOLVED）'} : {ok:true});
 ipcMain.handle('baidu-status',()=>({configured:false}));
 ipcMain.on('erp-command',(event, {kind,id,status})=>{
   const send = (k,params={})=>event.sender.send('erp-event',{id,status,kind:k,...params});
@@ -48,7 +50,12 @@ async function test(){
  await until('$("#rk-first") && !$("#tasks").hidden');
  assert.equal(await ev('rkCount("全部")'),null);
  await hit('#task-fetch');
+ await until('!$("#rk-fallback").hidden && $("#rk-guide-state").innerText.includes("ERR_NAME_NOT_RESOLVED")');
+ assert.equal(await ev('$("#rk-read-now").disabled && $("#rk-read-now").hidden'),true);
+ assert.equal(requests.length,0);
+ await hit('#rk-open-erp');
  await until('!$("#rk-read-now").disabled');
+ assert.equal(await ev('$("#rk-fallback").hidden && !$("#rk-read-now").hidden'),true);
  await hit('#rk-read-now');
  await until('!rk.job && rk.sets.size===6 && rkVisible().length===4');
  assert.deepEqual(requests,keys);

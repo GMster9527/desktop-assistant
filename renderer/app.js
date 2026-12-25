@@ -343,9 +343,15 @@ function orbitLayout(cx, cy, size, rest) {
   return {hit, glyph, points, labelScale, corner: !!(sx && sy)};
 }
 
-bridge.onBallMenuLayout(({ left, top, size }) => {
-  if (!opening) return;
+bridge.onBallMenuLayout(({ left, top, size, collapsed }) => {
   const cx = left + 32, cy = top + 32;
+  if (collapsed) {
+    wrap.style.setProperty('--cx', cx + 'px');
+    wrap.style.setProperty('--cy', cy + 'px');
+    wrap.classList.add('anchored');
+    return;
+  }
+  if (!opening) return;
   const rest = Number(getComputedStyle(wrap).getPropertyValue('--rest')) || 1;
   const {hit, glyph, points, labelScale, corner} = orbitLayout(cx, cy, size, rest);
   menu.classList.toggle('corner', corner);
@@ -365,9 +371,11 @@ bridge.onBallMenuLayout(({ left, top, size }) => {
 
 async function expandOrbit(focusFirst = false) {
   if (pointer || opening || !menu.hidden || wrap.hidden) return;
-  opening = true;
+  // 拖动、快速移出或点击展开面板后，旧请求的应答不能重播弹出动画。
+  const request = Symbol();
+  opening = request;
   const layout = await bridge.openBallMenu();
-  if (!opening) return;
+  if (opening !== request) return;
   opening = false;
   if (!layout) return;
   wrap.classList.add('radial');
@@ -389,7 +397,13 @@ wrap.onmouseleave = event => {
   if(event?.sourceCapabilities?.firesTouchEvents) return;
   clearTimeout(hoverTimer);
   if (pointer || (menu.hidden && !opening)) return;
+  clearTimeout(leaveTimer);
   leaveTimer = setTimeout(() => {
+    if (pointer || wrap.hidden) return;
+    if (menu.hidden) {
+      if (opening) resetMenu();
+      return;
+    }
     wrap.classList.add('closing');
     fly(true);
     closeTimer = setTimeout(() => resetMenu(), calm.matches ? 0 : 205);
@@ -412,6 +426,7 @@ wrap.oncontextmenu = event => {
 };
 ball.onpointerdown = event => {
   if (event.button !== 0 || pointer) return;
+  if (opening) resetMenu();
   clearTimeout(hoverTimer);
   cancelLeave();
   const rect = ball.getBoundingClientRect();

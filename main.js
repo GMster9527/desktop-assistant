@@ -9,7 +9,9 @@ const { createBaiduSettings } = require('./baidu-settings');
 let mainWindow = null;
 let tray = null;
 let mode = 'ball';        // 'ball' 悬浮球 | 'panel' 面板
-let ballPos = null;       // 球当前位置 [x, y]（64x64 窗口左上角）
+let ballPos = null;       // 64 × 64 悬浮球左上角的屏幕坐标
+let ballLayout = null;    // 透明画布内的球位置，与收起或展开状态无关
+let hiddenToTray = false;
 let dragOffset = null;
 let dragTimer = null;
 let quitting = false;
@@ -18,6 +20,7 @@ let openAtLogin = false;
 const BALL = 64;
 const PANEL = { w: 1166, h: 802 }; // 1152 × 788，外侧留 7px 透明边缘
 const MENU_SIZE = 368;
+const canShape = process.platform === 'win32' || process.platform === 'linux';
 const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
 const iconPath = (name) => path.join(__dirname, 'assets', name);
 
@@ -104,9 +107,12 @@ if (!app.requestSingleInstanceLock()) {
   let erp;
   function createWindow() {
     const wa = screen.getPrimaryDisplay().workArea;
+    ballPos = fitBall([wa.x + wa.width - BALL - 24, wa.y + wa.height - BALL - 44]);
+    mode = 'ball';
+    hiddenToTray = false;
     mainWindow = new BrowserWindow({
-      width: BALL,
-      height: BALL,
+      ...ballBounds(),
+      show: false,
       transparent: true,
       frame: false,
       resizable: false,
@@ -123,19 +129,20 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
 
-    // 启动期间若托盘或快捷键已唤起面板，在页面就绪后补发一次当前模式。
+    // 恢复已保存的位置，首帧绘制好后再显示，避免在屏幕中心闪一下。
+    clipBall();
+    mainWindow.once('ready-to-show', () => {
+      if (mainWindow && !hiddenToTray && !mainWindow.isVisible()) mainWindow.show();
+    });
     mainWindow.webContents.on('did-finish-load', () => {
-      if (mode === 'panel') mainWindow?.webContents.send('mode-changed', mode);
+      if (mode === 'panel') mainWindow.webContents.send('mode-changed', mode);
+      else sendAnchor();
     });
     mainWindow.webContents.on('will-navigate', event => event.preventDefault());
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     mainWindow.webContents.on('render-process-gone', () => stopTranslation());
     mainWindow.on('hide', () => stopTranslation());
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-    const x = wa.x + wa.width - BALL - 24;
-    const y = wa.y + wa.height - BALL - 44;
-    mainWindow.setPosition(x, y);
-    ballPos = [x, y];
 
     // 面板 X 由渲染层收起成球。Alt+F4 等原生关闭请求隐藏到托盘。
     mainWindow.on('close', (e) => {
@@ -147,9 +154,32 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.on('closed', () => { mainWindow = null; stopDrag(); });
   }
 
+  // Windows 反复缩放透明原生窗口时会先显示旧帧。悬停前后使用同一个
+  // 画布，只切换可交互区域。收起时外围透明区域的点击交给下层窗口。
+  function ballBounds(expanded = false) {
+    const wa = ballWorkArea(ballPos);
+    const [bx, by] = ballPos;
+    const size = canShape || expanded ? Math.min(MENU_SIZE, wa.width, wa.height) : BALL;
+    const inset = Math.round((size - BALL) / 2);
+    const x = clamp(bx - inset, wa.x, wa.x + wa.width - size);
+    const y = clamp(by - inset, wa.y, wa.y + wa.height - size);
+    ballLayout = { left: bx - x, top: by - y, size };
+    return { x, y, width: size, height: size };
+  }
+
+  function clipBall() {
+    if (canShape) mainWindow.setShape([{ x: ballLayout.left, y: ballLayout.top, width: BALL, height: BALL }]);
+  }
+
+  function sendAnchor() {
+    mainWindow.webContents.send('ball-menu-layout', { ...ballLayout, collapsed: true });
+  }
+
   function restoreBall() {
     ballPos = fitBall(ballPos);
-    mainWindow.setBounds({ x: ballPos[0], y: ballPos[1], width: BALL, height: BALL });
+    mainWindow.setBounds(ballBounds());
+    clipBall();
+    sendAnchor();
   }
 
   function placePanel(wa, cx, cy) {
@@ -180,6 +210,7 @@ if (!app.requestSingleInstanceLock()) {
 
     if (next === 'panel') {
       placePanel(ballWorkArea(ballPos), ballPos[0] + BALL / 2, ballPos[1] + BALL / 2);
+      if (canShape) mainWindow.setShape([]);
       mainWindow.setAlwaysOnTop(false);
       mainWindow.setSkipTaskbar(false);
       mode = 'panel';
@@ -195,12 +226,14 @@ if (!app.requestSingleInstanceLock()) {
 
   function showPanel() {
     if (!mainWindow) return;
+    hiddenToTray = false;
     setMode('panel');
     mainWindow.show();
     mainWindow.webContents.send('mode-changed', 'panel');
   }
 
   function hideToTray() {
+    hiddenToTray = true;
     stopDrag();
     mainWindow?.hide();
   }
@@ -278,7 +311,7 @@ if (!app.requestSingleInstanceLock()) {
       // 跨屏拖动按松开鼠标的显示器吸附，即使球心仍在另一侧。
       const cursor = screen.getCursorScreenPoint();
       ballPos = fitBall(dragPosition(cursor), 10, screen.getDisplayNearestPoint(cursor).workArea);
-      mainWindow.setPosition(...ballPos);
+      restoreBall();
     }
     dragOffset = null;
   }
@@ -286,7 +319,8 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('ball-begin-drag', (e, left, top) => {
     if (!mainWindow?.isVisible() || mode !== 'ball' || dragOffset) return;
     // 展开菜单只移动图标，球心仍是 ballPos，不能改用扩展窗口中心。
-    restoreBall();
+    if (canShape) clipBall();
+    else restoreBall();
     const c = screen.getCursorScreenPoint();
     // 展开时按钮放大 4%，边缘按下位置可能比 64px 基准多出约 1px。
     dragOffset = [left, top].every(v => Number.isFinite(v) && v >= -2 && v <= BALL + 2)
@@ -294,7 +328,7 @@ if (!app.requestSingleInstanceLock()) {
       : { x: c.x - ballPos[0], y: c.y - ballPos[1] };
     dragTimer = setInterval(() => {
       ballPos = dragPosition();
-      mainWindow.setPosition(...ballPos);
+      mainWindow.setPosition(ballPos[0] - ballLayout.left, ballPos[1] - ballLayout.top);
     }, 16);
   });
 
@@ -309,24 +343,20 @@ if (!app.requestSingleInstanceLock()) {
     restoreBall();
   });
 
-  // —— 环形菜单：只扩展透明窗口，保留 ballPos 供收起时复位 ——
+  // —— 环形菜单：保持窗口和球心不动，仅让快捷图标从球心展开 ——
   ipcMain.handle('ball-menu-open', () => {
     if (!mainWindow?.isVisible() || mode !== 'ball' || dragOffset) return null;
-    const wa = ballWorkArea(ballPos);
-    const [bx, by] = ballPos;
-    const size = Math.min(MENU_SIZE, wa.width, wa.height);
-    if (size < 170) return null;
-    const inset = Math.round((size - BALL) / 2);
-    const x = clamp(bx - inset, wa.x, wa.x + wa.width - size);
-    const y = clamp(by - inset, wa.y, wa.y + wa.height - size);
-    mainWindow.setBounds({ x, y, width: size, height: size });
-    // 渲染层将此坐标用作固定锚点，靠边时向内排布图标。
-    mainWindow.webContents.send('ball-menu-layout', { left: bx - x, top: by - y, size });
+    if (!canShape) mainWindow.setBounds(ballBounds(true));
+    if (ballLayout.size < 170) return null;
+    if (canShape) mainWindow.setShape([]);
+    mainWindow.webContents.send('ball-menu-layout', ballLayout);
     return 'radial';
   });
 
   ipcMain.handle('ball-menu-close', () => {
-    if (mainWindow && mode === 'ball' && !dragOffset) restoreBall();
+    if (!mainWindow || mode !== 'ball' || dragOffset) return;
+    if (canShape) clipBall();
+    else restoreBall();
   });
 
   // —— 悬浮球右键菜单 ——

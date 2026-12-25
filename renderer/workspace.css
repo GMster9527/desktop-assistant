@@ -146,7 +146,6 @@ body #panel{--pad:26px;--railW:200px;--top:76px;display:grid;grid-template-colum
 @keyframes drift{0%{transform:rotate(0deg) translateX(var(--dist)) scale(.68);opacity:0}20%,58%{opacity:.95}100%{transform:rotate(290deg) translateX(16px) scale(.34);opacity:0}}
 @keyframes spinDust{to{transform:rotate(1turn)}}
 @keyframes pulseLight{0%{opacity:.66}100%{opacity:1}}
-#ball.radial .vortex .photon{animation-duration:6.4s}
 #ball-menu .orbit-label{color:white;font-weight:500;background:#24243de8;font-size:12px;border-radius:9px;text-shadow:none;height:23px;box-shadow:0 3px 12px #16204319}
 #ball-menu button .glyph{filter:drop-shadow(0 3px 3px #2d24653b)}
 #ball-menu button:is(:hover,:focus-visible) .glyph{filter:drop-shadow(0 4px 5px #7847d34f) saturate(1.25);transform:translateY(-1px) scale(1.11)}
@@ -288,7 +287,6 @@ html:has(#panel[hidden]){color-scheme:light}
 #panel #view-stats .stats td select:not([data-f=needShoot]):is(:hover,:focus){background-size:4px 4px;background-position:calc(100% - 9px) 52%,calc(100% - 5px) 52%;background-repeat:no-repeat}
 #stats-table-wrap .stats .icon-btn.delete{width:26px}
 #stats-table-wrap .stats td:last-child{padding-left:0}
-#ball.radial #ball-button .vortex .photon.fast{animation-duration:2.15s}
 #ball-menu button .glyph svg{overflow:visible}
 #panel .stats td select:not([data-f=needShoot]):not(:focus):not(:hover){background-image:none}
 #panel .stats td select:not([data-f=needShoot]){background-size:4px 4px;background-position:calc(100% - 9px) 52%,calc(100% - 5px) 52%;background-repeat:no-repeat}

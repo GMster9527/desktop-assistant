@@ -3,7 +3,7 @@
 let openingERP = null;
 async function showERPWindow() {
   if (openingERP) return openingERP;
-  const no = '无法打开 ERP，请检查网络后重试。';
+  const no = '助理未收到登录窗口的响应，请退出后重试。（ERP_IPC）';
   openingERP = bridge.openERP().catch(() => ({ok:false,message:no}));
   try {
     const result=await openingERP;
@@ -37,20 +37,47 @@ function rkGuide(mode='batch') {
     <p class="rk-lead">在独立窗口登录锐酷 ERP，完成搜索后回到黑洞助理。</p>
     <div class="rk-guide-row"><b>1</b><div>进入「设计 → 所有任务」<small>选择「仅查看自己」并点击搜索，等表格加载完成。请保留 ERP 窗口。</small></div></div>
     <div class="rk-guide-row"><b>2</b><div>回到这里，点击「${label}」<small>助理会切换任务状态和页码。读取期间请勿操作任务表。不会提交、退回或修改任何任务。</small></div></div>
-    <div id="rk-guide-state" role="status">正在打开 ERP 窗口…</div>
+    <div id="rk-guide-state" role="status">正在打开 ERP 登录页…</div>
+    <div id="rk-fallback" hidden>
+      <p class="hint">可在浏览器中打开锐酷，导出或复制带表头的任务后导入。浏览器登录状态不会同步到助理。</p>
+      <div class="detail-controls">
+        <button type="button" class="btn secondary" id="rk-browser">${icon('open')}浏览器打开</button>
+        <button type="button" class="btn secondary" id="rk-file">${icon('upload')}导入表格</button>
+      </div>
+    </div>
     <div class="detail-controls">
       <button type="button" class="btn secondary" id="rk-open-erp">${icon('open')}前往 ERP</button>
       <button type="button" class="btn primary" id="rk-read-now" disabled>${icon('download')}${label}</button>
     </div>
     <p class="hint">仅本次连接保留登录状态。关闭 ERP 窗口后需重新登录。也可以使用「导入表格」核对导出的任务。</p>
   </div>`, null);
-  const start=$('#rk-read-now'), open=$('#rk-open-erp');
+  const start=$('#rk-read-now'), open=$('#rk-open-erp'), fallback=$('#rk-fallback');
+  $('#rk-browser').onclick=async()=>{
+    try {
+      if(await bridge.openUrl('https://shopifymgr.doub8.com/index')) return;
+    } catch {}
+    toast('请在浏览器中打开 shopifymgr.doub8.com');
+  };
+  $('#rk-file').onclick=()=>{ closeModal(); openImport(false); };
+  function showFailure(failed) {
+    fallback.hidden=!failed;
+    start.hidden=failed;
+    open.classList.toggle('primary',failed);
+    open.classList.toggle('secondary',!failed);
+    open.innerHTML=icon('open')+(failed?'重试连接':'前往 ERP');
+    $('#rk-guide-state').classList.toggle('rk-error',failed);
+    $('#rk-link > .hint').hidden=failed;
+  }
   async function launch() {
     open.disabled=true;
     start.disabled=true;
-    rkPairStatus('正在打开 ERP 窗口…');
+    showFailure(false);
+    rkPairStatus('正在打开 ERP 登录页，请稍候…');
     const result=await showERPWindow();
     if (!result?.ok) {
+      if (!open.isConnected) return;
+      rkPairStatus(result?.message || '无法打开登录页，请重试。');
+      showFailure(true);
       open.disabled=false;
       return;
     }

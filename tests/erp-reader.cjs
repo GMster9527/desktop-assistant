@@ -90,6 +90,20 @@ app.whenReady().then(async()=>{
  `);
  assert.equal(framed.out.rows[0][0],'t10');
  assert.equal(framed.out.rows[0][2],'测试发布人甲');
+ const delayed=await check('待审核',`
+   const header=document.querySelector('thead'), mount=document.querySelector('table');
+   header.rows[0].cells[6].textContent+='\uE607';
+   header.remove();
+   tab.hidden=true;
+   setTimeout(()=>tab.hidden=false,220);
+   setTimeout(()=>mount.prepend(header),500);
+ `);
+ assert(delayed.out.complete && delayed.out.names.includes('需求明细数'));
+ const aborted=await check('待提交',`
+   tab.hidden=true;
+   setTimeout(()=>document.body.setAttribute("data-cancel","1"),200);
+ `);
+ assert(aborted.error.includes('已取消'));
  const unsafe=await check('待提交',`
    next.firstChild.setAttribute('href','/edit');
  `);

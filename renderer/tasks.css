@@ -193,6 +193,9 @@
 #tasks .erp-start strong { font-size:16px; color:var(--text); }
 #tasks .erp-start button { margin-top:9px; color:#fff; }
 #rk-guide-state { margin-top:20px; }
+#rk-guide-state.rk-error{color:var(--warning)}
+#rk-fallback{margin-top:10px;padding:0 14px 12px;border-radius:10px;background:var(--soft);overflow:auto}
+#rk-fallback .detail-controls{margin-top:10px}
 #rk-link button:disabled { cursor:wait; opacity:.55; }
 @media (max-height:690px) {
  #tasks .erp-start { gap:6px; padding:5px; }

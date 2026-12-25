@@ -5,6 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
 const ORIGIN = 'https://shopifymgr.doub8.com';
+const LOGIN = ORIGIN + '/login';
 const STATUSES = ['待提交', '待审核', '审核失败', '审核通过', '已作废', '全部'];
 const WORLD = 1001; // 不使用网页主世界或 Electron 的 preload 世界
 const reader = fs.readFileSync(path.join(__dirname, 'renderer', 'erp-reader.js'), 'utf8');
@@ -14,6 +15,70 @@ function allowed(raw) {
     const url = new URL(raw);
     return url.protocol === 'https:' && url.origin === ORIGIN && !url.username && !url.password;
   } catch { return false; }
+}
+
+// 只显示可核对的错误代码，不把网址参数、登录信息或异常堆栈传回面板。
+function openFailure(err, stage) {
+  const code = /^(?:ERR_[A-Z0-9_]{1,55}|HTTP_[45]\d\d|ERP_[A-Z_]+)$/.test(err?.code)
+    ? err.code : 'ERP_' + stage;
+  let hint = '无法打开锐酷 ERP，请重试。';
+  if (code === 'ERP_CLOSED') hint = 'ERP 窗口已关闭，点击重试可重新打开。';
+  else if (code === 'ERP_ORIGIN') hint = '已阻止离开锐酷 HTTPS 站点的跳转，请核对登录入口。';
+  else if (/CERT|SSL|TLS/.test(code)) hint = '无法验证锐酷站点的安全连接，请检查系统时间和证书。';
+  else if (/PROXY|TUNNEL/.test(code)) hint = '代理连接失败，请检查系统代理或公司网络。';
+  else if (/NAME_NOT_RESOLVED|DNS/.test(code)) hint = '无法解析锐酷域名，请检查网络和 DNS。';
+  else if (/TIMED_OUT|TIMEOUT/.test(code)) hint = '锐酷登录页加载超时，请检查网络后重试。';
+  else if (/^HTTP_/.test(code)) hint = '锐酷服务器未能打开登录页，请核对访问权限或稍后重试。';
+  else if (/^ERR_/.test(code)) hint = '锐酷登录页加载中断，请检查网络后重试。';
+  else if (stage === 'SESSION') hint = '无法建立独立会话，请退出助理后重新启动。';
+  else if (stage === 'WINDOW') hint = '无法创建登录窗口，请退出助理后重新启动。';
+  return { ok: false, code, message: hint + '（' + code + '）' };
+}
+
+// 首次连接直接访问登录页。站内脚本可能在前一次 loadURL 完成之前发起
+// 第二次导航，此时 ERR_ABORTED/-3 只代表上一跳被替换，不能据此销毁窗口。
+function loadLogin(win) {
+  const wc = win.webContents;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const timer = setTimeout(() => finish('ERR_TIMED_OUT'), 30000);
+    function finish(code) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      win.removeListener('closed', closed);
+      wc.removeListener('did-navigate', navigated);
+      wc.removeListener('did-fail-load', failed);
+      wc.removeListener('dom-ready', ready);
+      wc.removeListener('will-redirect', restricted);
+      wc.removeListener('will-navigate', restricted);
+      if (code) reject(Object.assign(new Error(code), { code }));
+      else resolve();
+    }
+    function closed() { finish('ERP_CLOSED'); }
+    function restricted(event, url) {
+      if ((event.isMainFrame ?? true) && !allowed(event.url || url)) finish('ERP_ORIGIN');
+    }
+    function navigated(_event, url, status) {
+      if (!allowed(url)) finish('ERP_ORIGIN');
+      else if (status >= 400) finish('HTTP_' + status);
+    }
+    function ready() {
+      if (!done && !wc.isDestroyed() && allowed(wc.getURL())) finish();
+    }
+    function failed(_event, errno, code, _url, main) {
+      if (main && errno !== -3 && code !== 'ERR_ABORTED') finish(code || 'ERP_LOAD');
+    }
+    win.once('closed', closed);
+    wc.on('did-navigate', navigated);
+    wc.on('did-fail-load', failed);
+    wc.on('dom-ready', ready);
+    wc.on('will-redirect', restricted);
+    wc.on('will-navigate', restricted);
+    Promise.resolve().then(() => win.loadURL(LOGIN)).then(ready, err => {
+      if (err?.code !== 'ERR_ABORTED' && err?.errno !== -3) finish(err?.code || 'ERP_LOAD');
+    });
+  });
 }
 
 // ERP 窗口不装 preload，不通 IPC。隔离世界只维护一次读取的结果和进度。
@@ -47,7 +112,7 @@ function pollScript(id) {
 }
 
 function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWindow }) {
-  let win, active, disposed = false;
+  let win, active, opening, disposed = false;
 
   function send(kind, data = {}) {
     const main = getMainWindow();
@@ -74,6 +139,9 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
 
   async function collect(job) {
     try {
+      if (allowed(job.contents.getURL()) && /^\/login\/?$/.test(new URL(job.contents.getURL()).pathname)) {
+        return finish(job, 'failed', { message: '请登录助理打开的锐酷窗口，再进入「设计 → 所有任务」并搜索。' });
+      }
       if (!await run(job, startScript(job.id, job.status))) throw Error();
       async function poll() {
         if (active !== job) return;
@@ -102,13 +170,19 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
 
   async function open(event) {
     if (disposed || !fromAssistant(event)) return { ok: false, message: '请从黑洞助理打开 ERP。' };
+    if (opening) return opening;
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
       return { ok: true };
     }
-    let current;
+    opening = connect().finally(() => { opening = null; });
+    return opening;
+  }
+
+  async function connect() {
+    let current, stage = 'SESSION';
     try {
       // 非 persist 分区，每次连接独立，断开后不复用之前的登录状态。
       const isolated = session.fromPartition('ruiku-' + randomUUID(), { cache: false });
@@ -119,7 +193,9 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
         const navigation = resourceType === 'mainFrame' || resourceType === 'subFrame';
         done({ cancel: navigation && !allowed(url) });
       });
+      stage = 'WINDOW';
       current = win = new BrowserWindow({
+        show: false,
         title: '锐酷 ERP · 黑洞助理', width: 1320, height: 860, autoHideMenuBar: true,
         icon: path.join(__dirname, 'assets', 'icon-256.png'),
         webPreferences: {
@@ -152,17 +228,15 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
         }
       });
       contents.once('render-process-gone', () => { if (current === win) close(); });
-      try {
-        await current.loadURL(ORIGIN + '/index');
-      } catch (error) {
-        // 同站登录页用脚本跳转时，Chromium 可能中断尚未完成的 /index 导航。
-        if (error.code !== 'ERR_ABORTED' || current !== win || !allowed(contents.getURL())) throw error;
-      }
-      if (current !== win || !allowed(contents.getURL())) throw Error();
+      stage = 'LOAD';
+      await loadLogin(current);
+      if (current !== win || current.isDestroyed()) return openFailure({ code: 'ERP_CLOSED' });
+      current.show();
+      current.focus();
       return { ok: true };
-    } catch {
+    } catch (error) {
       if (current && current === win) close();
-      return { ok: false, message: '锐酷 ERP 窗口已关闭或连接失败，请检查网络后重新打开。' };
+      return openFailure(error, stage);
     }
   }
 

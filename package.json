@@ -1,6 +1,6 @@
 {
   "name": "desktop-assistant",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "黑洞助理 · 锐酷 ERP 个人设计任务、月度需求统计、星空悬浮球与百度实时翻译",
   "main": "main.js",
   "scripts": {
