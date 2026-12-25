@@ -22,9 +22,10 @@ contextBridge.exposeInMainWorld('api', {
   endDrag: () => ipcRenderer.send('ball-end-drag'),
   getBallPos: () => ipcRenderer.invoke('ball-get-pos'),
   setBallPos: (x, y) => ipcRenderer.send('ball-set-pos', x, y),
-  openBallMenu: () => ipcRenderer.invoke('ball-menu-open'),
+  openBallMenu: hover => ipcRenderer.invoke('ball-menu-open', !!hover),
   closeBallMenu: () => ipcRenderer.invoke('ball-menu-close'),
   ballContextMenu: () => ipcRenderer.send('ball-context-menu'),
   onBallMenuLayout: (cb) => ipcRenderer.on('ball-menu-layout', (e, layout) => cb(layout)),
+  onBallMenuCursor: cb => ipcRenderer.on('ball-menu-cursor', (e, point) => cb(point)),
   onModeChanged: (cb) => ipcRenderer.on('mode-changed', (e, m) => cb(m))
 });

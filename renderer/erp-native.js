@@ -20,10 +20,26 @@ async function showERPWindow() {
 
 bridge.onERP(data => {
   if (!data || typeof data.kind !== 'string') return;
+  if (data.kind === 'guide-error') {
+    if ($('#rk-browser-guide')) rkPairStatus('无法打开本机说明页，请检查默认浏览器设置。');
+    return;
+  }
+  if (data.kind === 'page') {
+    if ($('#rk-link')) {
+      const info = {
+        login: '仍在登录页。请核对锐酷提示，或使用「浏览器读取」。',
+        site: '已离开登录页。请进入「所有任务」，选择「仅查看自己」并搜索。',
+        failed: '后台未能加载，请查看锐酷提示或使用「浏览器读取」。'
+      };
+      rkPairStatus(info[data.state] || '');
+    }
+    return;
+  }
   if (data.kind === 'bye') {
     if (rk.connected || rk.pairing) {
       rkDisconnect('ERP 窗口已关闭。重新连接后可以继续拉取。');
       if ($('#rk-read-now')) $('#rk-read-now').disabled=true;
+      if ($('#rk-home')) $('#rk-home').disabled=true;
     }
     return;
   }
@@ -47,14 +63,19 @@ function rkGuide(mode='batch') {
     </div>
     <div class="detail-controls">
       <button type="button" class="btn secondary" id="rk-open-erp">${icon('open')}前往 ERP</button>
+      <button type="button" class="btn secondary" disabled id="rk-home">进入后台</button>
       <button type="button" class="btn primary" id="rk-read-now" disabled>${icon('download')}${label}</button>
     </div>
-    <p class="hint">仅本次连接保留登录状态。关闭 ERP 窗口后需重新登录。也可以使用「导入表格」核对导出的任务。</p>
+    <p class="hint">已登录但没有跳转时，点「进入后台」。如果锐酷提示登录失败，可改用常用浏览器。关闭此 ERP 窗口后需重新登录。</p>
+    <div class="detail-controls"><button type="button" class="btn secondary" id="rk-via-browser">${icon('open')}浏览器读取</button></div>
   </div>`, null);
   const start=$('#rk-read-now'), open=$('#rk-open-erp'), fallback=$('#rk-fallback');
+  const home=$('#rk-home');
+  $('#rk-via-browser').onclick=openBrowserTasks;
+  home.onclick=()=>bridge.erpCommand({kind:'home'});
   $('#rk-browser').onclick=async()=>{
     try {
-      if(await bridge.openUrl('https://shopifymgr.doub8.com/index')) return;
+      if(await bridge.openUrl('https://shopifymgr.doub8.com/login')) return;
     } catch {}
     toast('请在浏览器中打开 shopifymgr.doub8.com');
   };
@@ -62,6 +83,7 @@ function rkGuide(mode='batch') {
   function showFailure(failed) {
     fallback.hidden=!failed;
     start.hidden=failed;
+    home.hidden=failed;
     open.classList.toggle('primary',failed);
     open.classList.toggle('secondary',!failed);
     open.innerHTML=icon('open')+(failed?'重试连接':'前往 ERP');
@@ -71,6 +93,7 @@ function rkGuide(mode='batch') {
   async function launch() {
     open.disabled=true;
     start.disabled=true;
+    home.disabled=true;
     showFailure(false);
     rkPairStatus('正在打开 ERP 登录页，请稍候…');
     const result=await showERPWindow();
@@ -86,6 +109,7 @@ function rkGuide(mode='batch') {
     if (!start.isConnected) return;
     open.disabled=false;
     start.disabled=false;
+    home.disabled=false;
     rkPairStatus('ERP 窗口已打开，请在任务表加载后继续。');
   }
   open.onclick=launch;
@@ -105,6 +129,67 @@ function rkGuide(mode='batch') {
   if (rk.pairing) {
     rk.pairing=mode;
     start.disabled=false;
+    home.disabled=false;
     rkPairStatus('请确认 ERP 已显示「所有任务」列表。');
   } else launch();
+}
+
+// 先校验完整的六个分组，再一次性切换视图。失败时保留原有任务及连接。
+function browserTaskSnapshot(data) {
+  const invalid = () => { throw Error('请选择书签生成的完整六项任务文件。'); };
+  if (data?.format !== 'blackhole-ruiku-v1' || !Array.isArray(data.blocks) || data.blocks.length !== rkKeys.length) invalid();
+  const sets=new Map(), totals={}, times={};
+  for(const entry of data.blocks) {
+    const key=entry?.status, value=entry?.value;
+    if (!rkKeys.includes(key) || sets.has(key) || value?.complete!==true ||
+        !Array.isArray(value.rows) || value.counts?.[key]!==value.rows.length ||
+        !Array.isArray(value.names) || !value.names.includes('需求编号')) invalid();
+    const block=rkPrepare(key,value);
+    if(!block.complete || block.rows.length!==value.rows.length) invalid();
+    for(const [status,n] of Object.entries(block.counts)) {
+      if(totals[status]!==undefined && totals[status]!==n) invalid();
+      totals[status]=n;
+    }
+    sets.set(key,block);
+    times[key]=block.time;
+  }
+  return {sets,totals,times};
+}
+
+function openBrowserTasks() {
+  if(rk.job)return;
+  openModal('浏览器读取', `<div id="rk-browser-guide" class="task-guide">
+    <p class="rk-lead">在常用浏览器登录锐酷，使用书签读取六类个人任务。登录信息留在浏览器里。</p>
+    <div class="rk-guide-row"><b>1</b><div>打开书签说明<small>将紫色按钮拖到 Chrome 或 Edge 的书签栏。首次使用时添加一次即可。</small></div></div>
+    <div class="rk-guide-row"><b>2</b><div>在锐酷「所有任务」点击书签<small>选「仅查看自己」并搜索，等表格显示后使用书签。全部读完后，点「保存明文 JSON」。</small></div></div>
+    <div class="rk-guide-row"><b>3</b><div>选择下载的任务文件<small>导入会断开已有连接并替换当前任务视图，不会写入月度统计。文件含工作信息，请妥善保管。</small></div></div>
+    <div id="rk-guide-state" role="status"></div>
+    <input type="file" id="rk-browser-json" accept=".json,application/json" hidden>
+    <div class="detail-controls">
+      <button class="btn secondary" type="button" id="rk-guide-open">${icon('open')}打开书签说明</button>
+      <button class="btn primary" type="button" id="rk-load-json">${icon('upload')}导入六项</button>
+    </div>
+  </div>`,null);
+  const input=$('#rk-browser-json'), button=$('#rk-load-json');
+  $('#rk-guide-open').onclick=()=>bridge.erpCommand({kind:'browser-guide'});
+  button.onclick=()=>input.click();
+  input.onchange=async()=>{
+    const file=input.files[0];
+    if (!file || button.disabled) return;
+    button.disabled=true;
+    input.value='';
+    try {
+      if (file.size>48*1024*1024) throw Error();
+      const data=browserTaskSnapshot(JSON.parse((await file.text()).replace(/^\uFEFF/,'')));
+      if(!button.isConnected || rk.job) return;
+      rkFinishLink();
+      Object.assign(rk,data,{active:'全部',remote:true,failures:{},action:'snapshot',showHint:false,
+        notice:'已导入浏览器六项任务 · '+data.totals['全部']+' 条 · '+rkClock()});
+      resetTaskSearch();
+      closeModal();
+      rkPaint();
+    } catch {
+      if (button.isConnected) rkPairStatus('文件不完整或格式不符。请使用读取六项书签导出的 JSON，原任务已保留。');
+    } finally { button.disabled=false; }
+  };
 }

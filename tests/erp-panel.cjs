@@ -86,6 +86,30 @@ async function test(){
  await hit('#back-tasks');
  await hit('#rk-disconnect');
  await until('!rk.connected && rk.sets.size===6');
+ await hit('#task-browser');
+ const loadSnapshot = js=>ev(`(async()=>{
+   const upload = new DataTransfer();
+   const blocks=keysForTest.map(k=>({status:k,value:{names:${JSON.stringify(names)},rows:${JSON.stringify(rows)}.filter(r=>k==='全部'||r[6]===k),counts:${JSON.stringify(counts)},complete:true}}));
+   ${js}
+   upload.items.add(new File([JSON.stringify({format:'blackhole-ruiku-v1',blocks})],'local.json'));
+   const picker=$('#rk-browser-json');
+   picker.files=upload.files;
+   await picker.onchange();
+ })()`);
+ await ev('window.keysForTest='+JSON.stringify(keys));
+ await loadSnapshot('blocks.pop()');
+ assert.equal(await ev('rk.sets.size===6 && !!$("#rk-browser-guide")'),true);
+ await loadSnapshot('blocks[0].value.counts["全部"]=2');
+ assert.equal(await ev('!!$("#rk-browser-guide")'),true);
+ await loadSnapshot('');
+ assert.equal(await ev('rkVisible().length===4 && rk.action==="snapshot" && !$("#rk-browser-guide")'),true);
+ for(const k of keys){
+   await hit('[data-rk-status="'+k+'"]');
+   assert.equal(await ev('rkVisible().length'),counts[k]);
+   assert.equal(await ev('rk.action'), 'snapshot');
+ }
+ assert.equal(await ev('rkVisible()[0].publisher'), '发布人待提交');
+ assert.equal(await ev('readData("stats.rows").length'),0);
  assert.deepEqual(errors,[]);
  console.log('PASS 六项批量与单项、空状态、发布人、失败保留、停止和迟到数据、核对、断开');
 }

@@ -1,11 +1,13 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
 const ORIGIN = 'https://shopifymgr.doub8.com';
 const LOGIN = ORIGIN + '/login';
+const HOME = ORIGIN + '/index';
 const STATUSES = ['待提交', '待审核', '审核失败', '审核通过', '已作废', '全部'];
 const WORLD = 1001; // 不使用网页主世界或 Electron 的 preload 世界
 const reader = fs.readFileSync(path.join(__dirname, 'renderer', 'erp-reader.js'), 'utf8');
@@ -15,6 +17,17 @@ function allowed(raw) {
     const url = new URL(raw);
     return url.protocol === 'https:' && url.origin === ORIGIN && !url.username && !url.password;
   } catch { return false; }
+}
+
+function atLogin(raw) {
+  return allowed(raw) && /^\/login\/?$/.test(new URL(raw).pathname);
+}
+
+// 这份本地说明只包含公开的操作步骤和只读书签，不传递用户信息。
+function makeGuide() {
+  const asset = name => fs.readFileSync(path.join(__dirname, 'renderer', name), 'utf8');
+  const bookmark = 'javascript:' + encodeURIComponent('(' + asset('erp-export.js') + ')(' + reader + ')');
+  return asset('erp-help.html').replace('%%ACTION%%', () => bookmark);
 }
 
 // 只显示可核对的错误代码，不把网址参数、登录信息或异常堆栈传回面板。
@@ -111,8 +124,8 @@ function pollScript(id) {
   })()`;
 }
 
-function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWindow }) {
-  let win, active, opening, disposed = false;
+function registerERP({ BrowserWindow, ipcMain, session, shell, fromAssistant, getMainWindow }) {
+  let win, active, opening, guideFile, disposed = false;
 
   function send(kind, data = {}) {
     const main = getMainWindow();
@@ -139,7 +152,7 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
 
   async function collect(job) {
     try {
-      if (allowed(job.contents.getURL()) && /^\/login\/?$/.test(new URL(job.contents.getURL()).pathname)) {
+      if (atLogin(job.contents.getURL())) {
         return finish(job, 'failed', { message: '请登录助理打开的锐酷窗口，再进入「设计 → 所有任务」并搜索。' });
       }
       if (!await run(job, startScript(job.id, job.status))) throw Error();
@@ -166,6 +179,35 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
 
   function close() {
     if (win && !win.isDestroyed()) win.destroy();
+  }
+
+  async function showGuide() {
+    try {
+      if (!guideFile) {
+        const html = makeGuide();
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blackhole-reader-'));
+        guideFile = path.join(dir, '黑洞助理-浏览器读取.html');
+        fs.writeFileSync(guideFile, html, { flag: 'wx', mode: 0o600 });
+      }
+      if (await shell.openPath(guideFile)) throw Error();
+    } catch {
+      send('guide-error');
+    }
+  }
+
+  // 登录页有时通过新标签打开后台。在同一隔离窗口继续，保留本次会话。
+  // 只访问固定的首页，不转发任何表单或外部网址，也不判断凭据是否正确。
+  async function visitHome(current) {
+    if (current !== win || current.isDestroyed() || active || opening) return;
+    if (current.isMinimized()) current.restore();
+    current.show();
+    current.focus();
+    if (!atLogin(current.webContents.getURL())) return;
+    try {
+      await current.loadURL(HOME);
+    } catch (error) {
+      if (current === win && error.code !== 'ERR_ABORTED') send('page', {state:'failed'});
+    }
   }
 
   async function open(event) {
@@ -214,7 +256,15 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
         }
         send('bye');
       });
-      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.setWindowOpenHandler(({url, postBody} = {}) => {
+        if (!postBody && atLogin(contents.getURL()) && allowed(url) &&
+            ['/index','/index/','/'].includes(new URL(url).pathname)) {
+          setImmediate(() => {
+            if (current === win && !current.isDestroyed() && atLogin(contents.getURL())) visitHome(current);
+          });
+        }
+        return { action: 'deny' };
+      });
       const restrict = (e, url) => {
         if (!allowed(e.url || url)) e.preventDefault();
       };
@@ -231,6 +281,10 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
       stage = 'LOAD';
       await loadLogin(current);
       if (current !== win || current.isDestroyed()) return openFailure({ code: 'ERP_CLOSED' });
+      contents.on('did-navigate', (_event, url, status) => {
+        if (current !== win || !allowed(url)) return;
+        send('page', {state: status >= 400 ? 'failed' : atLogin(url) ? 'login' : 'site'});
+      });
       current.show();
       current.focus();
       return { ok: true };
@@ -243,8 +297,10 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
   function command(event, request) {
     if (disposed || !fromAssistant(event) || !request) return;
     const { kind, id, status } = request;
+    if (kind === 'browser-guide') return void showGuide();
     if (kind === 'stop') return close();
     if (!win || win.isDestroyed()) return send('bye');
+    if (kind === 'home') return void visitHome(win);
     if (kind === 'ping') return send('pong');
     if (kind === 'cancel' && active && active.id === id) {
       const job = active;
@@ -270,6 +326,12 @@ function registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWi
       ipcMain.removeHandler('erp-open');
       ipcMain.removeListener('erp-command', command);
       close();
+      if (guideFile) {
+        try {
+          fs.unlinkSync(guideFile);
+          fs.rmdirSync(path.dirname(guideFile));
+        } catch { /* 临时说明页已被移除或仍在使用 */ }
+      }
     }
   };
 }

@@ -241,10 +241,12 @@ $('#tabs').onclick = event => {
 const ball = $('#ball-button');
 const wrap = $('#ball');
 let hoverTimer, leaveTimer, closeTimer, opening = false, pointer = null, suspendedDialog = false;
+let inOrbit, trackingMouse = false;
 
 function cancelLeave() {
   clearTimeout(leaveTimer);
   clearTimeout(closeTimer);
+  leaveTimer = closeTimer = null;
   if (wrap.classList.contains('closing') && !menu.hidden) fly();
   wrap.classList.remove('closing');
 }
@@ -256,6 +258,8 @@ function resetMenu(shrink = true) {
   stopFlights();
   if (shrink && (opening || !menu.hidden)) bridge.closeBallMenu();
   opening = false;
+  inOrbit = null;
+  trackingMouse = false;
   delete wrap.dataset.hover;
   menu.hidden = true;
   ball.setAttribute('aria-expanded', 'false');
@@ -343,9 +347,10 @@ function orbitLayout(cx, cy, size, rest) {
   return {hit, glyph, points, labelScale, corner: !!(sx && sy)};
 }
 
-bridge.onBallMenuLayout(({ left, top, size, collapsed }) => {
+function applyBallLayout({ left, top, size, collapsed }) {
   const cx = left + 32, cy = top + 32;
   if (collapsed) {
+    resetMenu(false);
     wrap.style.setProperty('--cx', cx + 'px');
     wrap.style.setProperty('--cy', cy + 'px');
     wrap.classList.add('anchored');
@@ -354,6 +359,14 @@ bridge.onBallMenuLayout(({ left, top, size, collapsed }) => {
   if (!opening) return;
   const rest = Number(getComputedStyle(wrap).getPropertyValue('--rest')) || 1;
   const {hit, glyph, points, labelScale, corner} = orbitLayout(cx, cy, size, rest);
+  // 球与图标间留通道，贴边或贴角时排除没有按钮的透明区域。
+  const reach = hit / 2 + 8;
+  const extent = (axis, sign) => Math.max(36, ...points.map(p => sign * p[axis] + reach));
+  const leftEdge = cx - extent('x', -1), rightEdge = cx + extent('x', 1);
+  const topEdge = cy - extent('y', -1), bottomEdge = cy + extent('y', 1);
+  const radius = Math.max(...points.map(p => Math.hypot(p.x, p.y))) + reach;
+  inOrbit = (x, y) => x >= leftEdge && x <= rightEdge && y >= topEdge && y <= bottomEdge &&
+    Math.hypot(x - cx, y - cy) <= radius;
   menu.classList.toggle('corner', corner);
   wrap.style.setProperty('--cx', cx + 'px');
   wrap.style.setProperty('--cy', cy + 'px');
@@ -367,17 +380,21 @@ bridge.onBallMenuLayout(({ left, top, size, collapsed }) => {
     button.style.setProperty('--label-y', labelY + 'px');
     button.querySelector('.orbit-label').style.scale = labelScale;
   });
-});
+}
+bridge.onBallMenuLayout(applyBallLayout);
 
-async function expandOrbit(focusFirst = false) {
+async function expandOrbit(focusFirst = false, hover = false) {
   if (pointer || opening || !menu.hidden || wrap.hidden) return;
   // 拖动、快速移出或点击展开面板后，旧请求的应答不能重播弹出动画。
   const request = Symbol();
   opening = request;
-  const layout = await bridge.openBallMenu();
+  const layout = await bridge.openBallMenu(hover);
   if (opening !== request) return;
+  // 桌面端把布局和打开结果一起返回，预览页同步调用布局回调。
+  if (layout && typeof layout === 'object') applyBallLayout(layout);
   opening = false;
   if (!layout) return;
+  trackingMouse = hover;
   wrap.classList.add('radial');
   menu.hidden = false;
   fly();
@@ -385,20 +402,11 @@ async function expandOrbit(focusFirst = false) {
   if (focusFirst) menu.querySelector('button').focus();
 }
 
-function scheduleMenu() {
-  cancelLeave();
-  if (pointer || opening || !menu.hidden || wrap.hidden) return;
+function scheduleLeave() {
   clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(() => expandOrbit(), 105);
-}
-
-wrap.onmouseenter = scheduleMenu;
-wrap.onmouseleave = event => {
-  if(event?.sourceCapabilities?.firesTouchEvents) return;
-  clearTimeout(hoverTimer);
-  if (pointer || (menu.hidden && !opening)) return;
-  clearTimeout(leaveTimer);
+  if (pointer || (menu.hidden && !opening) || leaveTimer || closeTimer) return;
   leaveTimer = setTimeout(() => {
+    leaveTimer = null;
     if (pointer || wrap.hidden) return;
     if (menu.hidden) {
       if (opening) resetMenu();
@@ -408,6 +416,32 @@ wrap.onmouseleave = event => {
     fly(true);
     closeTimer = setTimeout(() => resetMenu(), calm.matches ? 0 : 205);
   }, 95);
+}
+
+function checkOrbit(point) {
+  if (pointer || wrap.hidden || menu.hidden || !inOrbit) return;
+  // 方向键或触摸打开时，等鼠标首次进入后再按悬停规则收起。
+  const rect = wrap.getBoundingClientRect();
+  if (point && (inOrbit(point.x - rect.left, point.y - rect.top) ||
+      document.elementFromPoint(point.x, point.y)?.closest('#ball-menu button'))) {
+    trackingMouse = true;
+    if (leaveTimer || closeTimer) cancelLeave();
+  } else if (trackingMouse) scheduleLeave();
+}
+if (bridge.onBallMenuCursor) bridge.onBallMenuCursor(checkOrbit);
+else wrap.onmousemove = event => {
+  if (!event.sourceCapabilities?.firesTouchEvents) checkOrbit(event);
+};
+wrap.onmouseenter = event => {
+  if (pointer || wrap.hidden || event.sourceCapabilities?.firesTouchEvents) return;
+  if (!menu.hidden) return checkOrbit(event);
+  cancelLeave();
+  if (opening) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => expandOrbit(false, true), 105);
+};
+wrap.onmouseleave = event => {
+  if (!event.sourceCapabilities?.firesTouchEvents) scheduleLeave();
 };
 wrap.onkeydown = event => {
   const step = { ArrowRight: 1, ArrowDown: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];

@@ -1,5 +1,6 @@
 // 主进程：悬浮球 + 面板 + 系统托盘（后台运行）+ 快捷菜单 + 开机自启
-const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut, safeStorage, session } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut, safeStorage, session, dialog } = require('electron');
+const { createUninstall } = require('./uninstall');
 const path = require('path');
 const { registerERP } = require('./erp-window');
 const { pathToFileURL } = require('node:url');
@@ -40,10 +41,20 @@ function fitBall(pos, snap = 0, wa = ballWorkArea(pos)) {
 }
 
 // —— 单实例 ——
-if (!app.requestSingleInstanceLock()) {
+const uninstall = createUninstall({app, dialog, parent: () => mainWindow});
+const uninstallOnly = uninstall.enabled && process.argv.includes('--uninstall');
+if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
   app.quit();
+} else if (uninstallOnly) {
+  app.whenReady().then(async () => {
+    if (!await uninstall.request()) app.quit();
+  });
 } else {
-  app.on('second-instance', () => showPanel());
+  app.on('second-instance', (_event, argv, _cwd, data) => {
+    if (uninstall.enabled && (data?.uninstall === true || argv.includes('--uninstall'))) {
+      uninstall.request();
+    } else showPanel();
+  });
 
   // 只允许本机应用的主页面发起请求。配置只向渲染层返回状态，密钥不能回读。
   const translator = createBaiduTranslator();
@@ -175,7 +186,37 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.webContents.send('ball-menu-layout', { ...ballLayout, collapsed: true });
   }
 
+  // 透明窗口改变形状时可能丢失 mouseleave。只在菜单展开或收起后
+  // 鼠标仍停在球上时采样，发给渲染层的坐标限定在当前画布内。
+  let cursorTimer, waitForLeave = false;
+  function stopCursorWatch() {
+    clearInterval(cursorTimer);
+    waitForLeave = false;
+  }
+
+  function overBall({ x, y }) {
+    return Math.hypot(x - ballPos[0] - BALL / 2, y - ballPos[1] - BALL / 2) <= BALL / 2 + 1;
+  }
+
+  function watchCursor(blockHover = false) {
+    stopCursorWatch();
+    waitForLeave = blockHover;
+    cursorTimer = setInterval(() => {
+      if (!mainWindow?.isVisible() || mode !== 'ball' || dragOffset) return stopCursorWatch();
+      const cursor = screen.getCursorScreenPoint();
+      if (waitForLeave) {
+        if (!overBall(cursor)) stopCursorWatch();
+        return;
+      }
+      const x = cursor.x - ballPos[0] + ballLayout.left;
+      const y = cursor.y - ballPos[1] + ballLayout.top;
+      const inside = x >= 0 && y >= 0 && x < ballLayout.size && y < ballLayout.size;
+      mainWindow.webContents.send('ball-menu-cursor', inside ? { x, y } : null);
+    }, 55);
+  }
+
   function restoreBall() {
+    stopCursorWatch();
     ballPos = fitBall(ballPos);
     mainWindow.setBounds(ballBounds());
     clipBall();
@@ -209,7 +250,9 @@ if (!app.requestSingleInstanceLock()) {
     stopDrag();
 
     if (next === 'panel') {
-      placePanel(ballWorkArea(ballPos), ballPos[0] + BALL / 2, ballPos[1] + BALL / 2);
+      stopCursorWatch();
+      const wa = ballWorkArea(ballPos);
+      placePanel(wa, wa.x + wa.width / 2, wa.y + wa.height / 2);
       if (canShape) mainWindow.setShape([]);
       mainWindow.setAlwaysOnTop(false);
       mainWindow.setSkipTaskbar(false);
@@ -220,6 +263,8 @@ if (!app.requestSingleInstanceLock()) {
       mainWindow.setAlwaysOnTop(true);
       mainWindow.setSkipTaskbar(true);
       mode = 'ball';
+      // 面板缩回时，窗口移到静止的鼠标下也会触发一次 mouseenter。
+      if (overBall(screen.getCursorScreenPoint())) watchCursor(true);
     }
     return mode;
   }
@@ -227,6 +272,10 @@ if (!app.requestSingleInstanceLock()) {
   function showPanel() {
     if (!mainWindow) return;
     hiddenToTray = false;
+    if (mode === 'panel' && mainWindow.isVisible()) {
+      mainWindow.show();
+      return;
+    }
     setMode('panel');
     mainWindow.show();
     mainWindow.webContents.send('mode-changed', 'panel');
@@ -234,6 +283,7 @@ if (!app.requestSingleInstanceLock()) {
 
   function hideToTray() {
     hiddenToTray = true;
+    stopCursorWatch();
     stopDrag();
     mainWindow?.hide();
   }
@@ -258,7 +308,11 @@ if (!app.requestSingleInstanceLock()) {
         app.setLoginItemSettings({ openAtLogin: item.checked });
       } },
       { type: 'separator' },
-      { label: '退出', click: () => { quitting = true; app.quit(); } }
+      { label: '退出', click: () => { quitting = true; app.quit(); } },
+      ...(uninstall.enabled ? [
+        { type: 'separator' },
+        { label: '卸载黑洞助理…', click: () => uninstall.request() }
+      ] : [])
     ]);
   }
 
@@ -318,6 +372,7 @@ if (!app.requestSingleInstanceLock()) {
 
   ipcMain.handle('ball-begin-drag', (e, left, top) => {
     if (!mainWindow?.isVisible() || mode !== 'ball' || dragOffset) return;
+    stopCursorWatch();
     // 展开菜单只移动图标，球心仍是 ballPos，不能改用扩展窗口中心。
     if (canShape) clipBall();
     else restoreBall();
@@ -344,17 +399,19 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   // —— 环形菜单：保持窗口和球心不动，仅让快捷图标从球心展开 ——
-  ipcMain.handle('ball-menu-open', () => {
+  ipcMain.handle('ball-menu-open', (event, hover) => {
     if (!mainWindow?.isVisible() || mode !== 'ball' || dragOffset) return null;
+    if (hover && (waitForLeave || !overBall(screen.getCursorScreenPoint()))) return null;
     if (!canShape) mainWindow.setBounds(ballBounds(true));
     if (ballLayout.size < 170) return null;
     if (canShape) mainWindow.setShape([]);
-    mainWindow.webContents.send('ball-menu-layout', ballLayout);
-    return 'radial';
+    watchCursor();
+    return ballLayout;
   });
 
   ipcMain.handle('ball-menu-close', () => {
     if (!mainWindow || mode !== 'ball' || dragOffset) return;
+    stopCursorWatch();
     if (canShape) clipBall();
     else restoreBall();
   });
@@ -366,7 +423,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
-    erp = registerERP({ BrowserWindow, ipcMain, session, fromAssistant, getMainWindow: () => mainWindow });
+    erp = registerERP({ BrowserWindow, ipcMain, session, shell, fromAssistant, getMainWindow: () => mainWindow });
     preferences = createBaiduSettings({ safeStorage, directory: app.getPath('userData') });
     openAtLogin = app.getLoginItemSettings().openAtLogin;
     createWindow();

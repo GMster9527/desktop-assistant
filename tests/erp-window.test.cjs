@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { setTimeout: pause } = require('node:timers/promises');
 const { registerERP } = require('../erp-window');
 
-function harness(BrowserWindow, session) {
+function harness(BrowserWindow, session, shell) {
   const events = [];
   const sender = {
     mainFrame: {}, isDestroyed: () => false,
@@ -20,7 +20,7 @@ function harness(BrowserWindow, session) {
   ipcMain.handle = (key, fn) => { ipcMain[key] = fn; };
   ipcMain.removeHandler = key => { delete ipcMain[key]; };
   const bridge = registerERP({
-    BrowserWindow, ipcMain, session,
+    BrowserWindow, ipcMain, session, shell,
     getMainWindow: () => ({ webContents: sender, isDestroyed: () => false }),
     fromAssistant: e => e.sender === sender && e.senderFrame === sender.mainFrame
   });
@@ -56,7 +56,7 @@ async function isolatedWorldTest() {
       s.protocol.handle('https', req => {
         const shell = '<!doctype html><iframe width="900" height="540" src="/tasks"></iframe>';
         const pathname = new URL(req.url).pathname;
-        const html = pathname === '/login' ? '<button onclick="location.replace(\'/index\')">Continue</button>'
+        const html = pathname === '/login' ? '<button onclick="window.open(\'/index\')">Continue</button>'
           : pathname === '/index' ? shell : page;
         return new Response(html, { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
       });
@@ -68,9 +68,13 @@ async function isolatedWorldTest() {
   assert.equal(win.webContents.getURL(), 'https://shopifymgr.doub8.com/login');
   h.cmd({ kind: 'read', status: '待提交', id: 4 });
   assert.match(h.events.pop().message, /请登录/);
-  const loaded = new Promise(resolve => win.webContents.once('did-finish-load', resolve));
   await win.webContents.executeJavaScript('document.querySelector("button").click()');
-  await loaded;
+  // 登录页本身的首次 did-finish-load 可能先于新窗口请求到达。
+  for (let i=0; i<100 && (!win.webContents.getURL().endsWith('/index') ||
+      win.webContents.isLoadingMainFrame()); i++) await pause(40);
+  assert.equal(BrowserWindow.getAllWindows().length, 1);
+  assert.equal(win.webContents.getURL(), 'https://shopifymgr.doub8.com/index');
+  assert.deepEqual(h.events.shift(), {kind:'page',state:'site'});
   if (win.webContents.isLoadingMainFrame()) await new Promise(resolve => win.webContents.once('did-stop-loading', resolve));
   h.cmd({ kind: 'read', status: '待提交', id: 1 });
   const visible = await win.webContents.executeJavaScript('!!(globalThis.erpRead || globalThis.api || globalThis.require)');
@@ -96,7 +100,7 @@ if (process.versions.electron) {
 } else {
   const test = require('node:test');
 
-  function simulated(load) {
+  function simulated(load, shell) {
     let win, partition;
     class Window extends EventEmitter {
       constructor(opts) {
@@ -132,7 +136,7 @@ if (process.versions.electron) {
         });
         return partition;
       }
-    });
+    }, shell);
     return { ...h, get window() { return win; }, get session() { return partition; } };
   }
 
@@ -249,5 +253,40 @@ if (process.versions.electron) {
       assert.ok(h.window.closed && h.session.cleared);
     }
     assert.equal((await h.open()).ok, true);
+  });
+
+  test('在原窗口访问固定后台，不重放表单，不跟随站外或不安全链接', async t => {
+    const h = simulated();
+    t.after(h.bridge.dispose);
+    await h.open();
+    const w=h.window, login=w.url;
+    for (const url of ['http://shopifymgr.doub8.com/index','https://example.org/index','https://shopifymgr.doub8.com/change']) {
+      assert.equal(w.handler({url}).action,'deny');
+    }
+    w.handler({url:'https://shopifymgr.doub8.com/index',postBody:{}});
+    h.cmd({kind:'home'}, {});
+    await pause(10);
+    assert.equal(w.url,login);
+    h.cmd({kind:'home',url:'https://example.org/'});
+    assert.equal(w.url,'https://shopifymgr.doub8.com/index');
+    assert.equal(h.window,w);
+  });
+
+  test('本机说明只含固定书签及使用步骤，助理退出后删除',async t=>{
+    const fs=require('node:fs');
+    let file;
+    const h=simulated(undefined, {openPath:async p=>{file=p;return ''}});
+    t.after(h.bridge.dispose);
+    h.cmd({kind:'browser-guide'},{});
+    assert.equal(file,undefined);
+    h.cmd({kind:'browser-guide'});
+    const html=fs.readFileSync(file,'utf8');
+    assert.ok(!html.includes('%%ACTION%%'));
+    const code=decodeURIComponent(html.match(/href="javascript:([^"]+)"/)[1]);
+    assert.ok(code.includes('function exportRuiku(') && code.includes('function collectRuiku('));
+    assert.doesNotThrow(()=>new Function(code));
+    assert.equal(h.window,undefined);
+    h.bridge.dispose();
+    assert.equal(fs.existsSync(file),false);
   });
 }

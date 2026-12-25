@@ -67,6 +67,21 @@ async function check(win) {
     return [rect.x + rect.width / 2, rect.y + rect.height / 2].map(Math.round);
   })()`);
   const center = await anchor();
+  // sendInputEvent 不移动系统指针。分开驱动两者，可复现原生窗口漏发鼠标离开事件。
+  const { screen } = require('electron');
+  let cursor = { x: origin[0] + 32, y: origin[1] + 32 };
+  screen.getCursorScreenPoint = () => ({ ...cursor });
+  const move = (x, y) => {
+    const [left, top] = win.getPosition();
+    cursor = { x: left + x, y: top + y };
+    wc.sendInputEvent({ type: 'mouseMove', x, y });
+  };
+  const centered = () => {
+    const wa = screen.getDisplayNearestPoint({ x: origin[0] + 32, y: origin[1] + 32 }).workArea;
+    const b = win.getBounds();
+    assert.ok(Math.abs(b.x + b.width / 2 - wa.x - wa.width / 2) < 2, '面板在当前工作区水平居中');
+    assert.ok(Math.abs(b.y + b.height / 2 - wa.y - wa.height / 2) < 2, '面板在当前工作区垂直居中');
+  };
   // 跨 DIP 与物理像素时，系统可能对窗口位置进行 1 像素的取整。
   const pos = win.getPosition();
   assert.ok(origin.every((v, i) => Math.abs(v + 32 - (pos[i] + center[i])) < 2));
@@ -76,10 +91,16 @@ async function check(win) {
     wc.sendInputEvent({ type, x: center[0], y: center[1], button: 'left', clickCount: 1 });
   }
   await until(panel, '点击悬浮球');
+  centered();
   if (fixed) assert.deepEqual(shape, [], '面板应完整显示');
   assert.equal(win.isAlwaysOnTop(), false);
   await click('#btn-pin');
   await until(() => win.isAlwaysOnTop(), '面板置顶');
+  win.setPosition(win.getBounds().x + 6, win.getBounds().y + 6);
+  const adjusted = win.getBounds();
+  tray.emit('click');
+  assert.deepEqual(win.getBounds(), adjusted, '已打开的面板重新激活时保留位置');
+  assert.ok(win.isAlwaysOnTop());
   await click('#btn-pin');
   await until(() => !win.isAlwaysOnTop(), '取消置顶');
   console.log('✓ 悬浮球启动、预加载桥、展开面板和置顶切换');
@@ -157,6 +178,50 @@ async function check(win) {
   await until(panel, '重新展开');
   assert.equal(await score(), '20');
   assert.equal(await scene(), themes.at(-1));
+  await click('#btn-collapse');
+  await until(ball, '减号收起面板');
+  move(...center);
+  await pause(360);
+  const hasMenu = () => visible('[data-quick=tasks]');
+  assert.equal(await hasMenu(), false, '收起后鼠标停留在球上不应立刻展开');
+  if (fixed) {
+    const hover = async () => {
+      move(3, 3);
+      await pause(110);
+      move(...center);
+      await until(hasMenu, '重新移入悬浮球');
+    };
+    await hover();
+    const button = await read(`(() => {
+      const b = document.querySelector('[data-quick=tasks]').getBoundingClientRect();
+      return [b.x + b.width/2,b.y + b.height/2].map(Math.round);
+    })()`);
+    move(...button);
+    await pause(380);
+    assert.ok(await hasMenu(), '鼠标移到功能键时菜单保留');
+    if (!await read('matchMedia("(prefers-reduced-motion: reduce)").matches')) {
+      move(3, 3);
+      await until(() => read('document.querySelector("#ball").classList.contains("closing")'), '透明空白处开始收起');
+      move(...center);
+      await pause(370);
+      assert.ok(await hasMenu(), '收起动画期间移回球心可继续使用');
+    }
+    move(3, 3);
+    await until(async () => !await hasMenu(), '在透明画布内移开也应收起');
+    await hover();
+    cursor = { x: pos[0] - 70, y: pos[1] - 70 };
+    await until(async () => !await hasMenu(), '漏发 mouseleave 时自动收起');
+    await until(() => shape?.length === 1, '恢复点击穿透');
+    assert.deepEqual(shape, clipped);
+    await hover();
+    console.log('✓ 减号收起、防误弹、悬停按钮、透明区域移出与漏发事件');
+  }
+  for (const clickCount of [1, 2]) for (const type of ['mouseDown', 'mouseUp']) {
+    wc.sendInputEvent({ type, x: center[0], y: center[1], button: 'left', clickCount });
+  }
+  await until(panel, '双击悬浮球');
+  centered();
+  cursor = { x: pos[0] + 3, y: pos[1] + 3 };
   shortcut();
   await until(ball, '快捷键收起');
   const canvas = win.getBounds();
@@ -164,7 +229,9 @@ async function check(win) {
     assert.deepEqual(shape, clipped);
     assert.deepEqual(await anchor(), center);
   }
-  wc.sendInputEvent({ type: 'mouseMove', x: center[0], y: center[1] });
+  move(3, 3);
+  await pause(110);
+  move(...center);
   await until(() => visible('[data-quick=tasks]'), '悬停展开快捷菜单');
   if (fixed) {
     assert.deepEqual(shape, []);
@@ -196,7 +263,7 @@ async function check(win) {
   await until(panel, '托盘单击恢复');
   assert.equal(win.isAlwaysOnTop(), false);
   assert.equal(await score(), '20');
-  console.log('✓ X 收起、重开、快捷键、悬停锚点、托盘隐藏与恢复');
+  console.log('✓ 双击居中、X 收起、重开、快捷键、悬停锚点、托盘隐藏与恢复');
 }
 
 const fail = error => { console.error(error); app.exit(1); };

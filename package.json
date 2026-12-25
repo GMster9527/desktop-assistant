@@ -1,6 +1,6 @@
 {
   "name": "desktop-assistant",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "黑洞助理 · 锐酷 ERP 个人设计任务、月度需求统计、星空悬浮球与百度实时翻译",
   "main": "main.js",
   "scripts": {
@@ -9,7 +9,8 @@
     "test": "electron tests/smoke.cjs",
     "dist": "electron-builder --win nsis",
     "test:translation": "node --test tests/baidu.test.cjs tests/baidu-settings.test.cjs tests/realtime.test.cjs",
-    "test:erp": "node --test tests/erp-window.test.cjs && electron tests/erp-window.test.cjs && electron tests/erp-reader.cjs && electron tests/erp-panel.cjs"
+    "test:erp": "node --test tests/erp-window.test.cjs tests/erp-export.cjs && electron tests/erp-window.test.cjs && electron tests/erp-reader.cjs && electron tests/erp-panel.cjs",
+    "test:uninstall": "node --test tests/uninstall.test.cjs"
   },
   "author": "GMster9527",
   "license": "MIT",
@@ -27,6 +28,7 @@
       "main.js",
       "preload.js",
       "erp-window.js",
+      "uninstall.js",
       "baidu.js",
       "baidu-settings.js",
       "renderer/**/*",

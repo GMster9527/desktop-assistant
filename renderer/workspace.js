@@ -1,9 +1,6 @@
 const panelHost=$('#panel');
 document.documentElement.style.setProperty("--saturn-bg",'url("'+artByKey.saturn.split('href="')[1].split('"')[0]+'")');
-$('#btn-orbit').onclick=$('#brand-mark').onclick=async()=>{
-  await $('#btn-close').onclick();
-  requestAnimationFrame(()=>expandOrbit());
-};
+$('#btn-orbit').onclick=$('#brand-mark').onclick=$('#btn-collapse').onclick;
 $('#import-demand').onclick=()=>switchTab('webdata');
 $('#ball-menu').addEventListener('pointerover',e=>{
  const item=e.target.closest('[data-quick]');
