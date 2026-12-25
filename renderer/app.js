@@ -33,8 +33,67 @@ function toast(msg) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 1500);
 }
 
+// ===== 悬浮球 / 面板 模式切换 =====
+function applyMode(m) {
+  const isPanel = m === 'panel';
+  $('#ball').style.display = isPanel ? 'none' : 'flex';
+  $('#panel').hidden = !isPanel;
+  if (isPanel) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      $('#panel .panel-card').classList.add('in');
+    }));
+  } else {
+    $('#panel .panel-card').classList.remove('in');
+  }
+}
+
+// 单击球 = 展开；按住拖动 = 移动球
+const ballEl = $('#ball');
+let dragging = false, moved = false, sx = 0, sy = 0;
+
+ballEl.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  dragging = true;
+  moved = false;
+  sx = e.screenX;
+  sy = e.screenY;
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!dragging || moved) return;
+  if (Math.hypot(e.screenX - sx, e.screenY - sy) > 5) {
+    moved = true;
+    window.api.beginDrag();
+  }
+});
+
+window.addEventListener('mouseup', async () => {
+  if (!dragging) return;
+  dragging = false;
+  if (moved) {
+    window.api.endDrag();
+    const pos = await window.api.getBallPos();
+    if (Array.isArray(pos)) localStorage.setItem('ball.pos', JSON.stringify(pos));
+  } else {
+    const mode = await window.api.toggleMode();
+    applyMode(mode);
+  }
+});
+
+// 球上右键菜单（展开 / 退出）
+ballEl.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  window.api.ballContextMenu();
+});
+
+// 菜单触发的模式变化（主进程右键菜单）
+window.api.onModeChanged((m) => applyMode(m));
+
 // ===== 窗口按钮 =====
-$('#btn-min').addEventListener('click', () => window.api.minimize());
+$('#btn-collapse').addEventListener('click', async () => {
+  const mode = await window.api.toggleMode();
+  applyMode(mode);
+});
 $('#btn-close').addEventListener('click', () => window.api.close());
 $('#btn-pin').addEventListener('click', async () => {
   const pinned = await window.api.toggleOnTop();
@@ -42,9 +101,9 @@ $('#btn-pin').addEventListener('click', async () => {
 });
 
 // ===== 标签页切换 =====
-document.querySelectorAll('.tab').forEach((tab) => {
+document.querySelectorAll('.ptab').forEach((tab) => {
   tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+    document.querySelectorAll('.ptab').forEach((t) => t.classList.toggle('active', t === tab));
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
     $('#view-' + tab.dataset.tab).classList.add('active');
   });
@@ -187,7 +246,7 @@ function openScoreSettings() {
   $('#s-add').addEventListener('click', () => {
     const div = document.createElement('div');
     div.className = 'score-row';
-    div.innerHTML = `<input type="text" class="s-type" placeholder="项目类型"><input type="number" step="0.01" min="0" class="s-score" placeholder="分值"><button class="icon-btn danger s-del">×</button>`;
+    div.innerHTML = `<input type="text" class="s-type" placeholder="项目类型"><input type="number" step="0.01" min="0" class="s-score" placeholder="分值"><button class="icon-btn danger s-del" title="删除">×</button>`;
     $('#score-rows').appendChild(div);
   });
   $('#score-rows').addEventListener('click', (e) => {
@@ -408,3 +467,9 @@ renderStats();
 renderSnippets();
 renderLinks();
 renderMemos();
+
+// 恢复球的位置
+const savedPos = store.get('ball.pos', null);
+if (Array.isArray(savedPos) && savedPos.length === 2) {
+  window.api.setBallPos(savedPos[0], savedPos[1]);
+}
