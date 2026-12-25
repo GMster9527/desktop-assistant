@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>桌面私人助理</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <span class="logo-dot"></span>
+      <span class="title">桌面私人助理</span>
+    </div>
+    <div class="titlebar-right">
+      <button class="win-btn" id="btn-min" title="最小化">—</button>
+      <button class="win-btn win-close" id="btn-close" title="关闭">×</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="stats">统计</button>
+    <button class="tab" data-tab="snippets">文案</button>
+    <button class="tab" data-tab="links">网页</button>
+    <button class="tab" data-tab="memos">备忘</button>
+  </nav>
+
+  <main class="content">
+    <!-- 统计 -->
+    <section class="view active" id="view-stats">
+      <div class="view-head">
+        <h2>统计需求计算</h2>
+        <button class="btn btn-ghost" id="stats-settings">计分设置</button>
+      </div>
+      <div class="table-wrap" id="stats-table-wrap"></div>
+      <div class="stats-footer" id="stats-footer"></div>
+    </section>
+
+    <!-- 文案 -->
+    <section class="view" id="view-snippets">
+      <div class="view-head">
+        <h2>常用文案</h2>
+        <button class="btn btn-primary" data-add="snippets">＋ 添加</button>
+      </div>
+      <div class="list" id="snippets-list"></div>
+    </section>
+
+    <!-- 网页 -->
+    <section class="view" id="view-links">
+      <div class="view-head">
+        <h2>常用网页</h2>
+        <button class="btn btn-primary" data-add="links">＋ 添加</button>
+      </div>
+      <div class="list" id="links-list"></div>
+    </section>
+
+    <!-- 备忘 -->
+    <section class="view" id="view-memos">
+      <div class="view-head">
+        <h2>备忘</h2>
+        <button class="btn btn-primary" data-add="memos">＋ 添加</button>
+      </div>
+      <div class="list" id="memos-list"></div>
+    </section>
+  </main>
+
+  <!-- 通用弹窗 -->
+  <div class="modal-mask" id="modal-mask" hidden>
+    <div class="modal" id="modal"></div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

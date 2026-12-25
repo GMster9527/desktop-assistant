@@ -1,0 +1,13 @@
+# 依赖与构建产物
+node_modules/
+dist/
+out/
+release/
+
+# 日志与临时文件
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地数据（个人数据不入库）
+data/

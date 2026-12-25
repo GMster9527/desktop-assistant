@@ -1,0 +1,14 @@
+{
+  "name": "desktop-assistant",
+  "version": "0.1.0",
+  "description": "桌面私人助理：统计需求计算、常用文案复制、一键唤起网页、备忘",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "author": "GMster9527",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^31.0.0"
+  }
+}

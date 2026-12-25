@@ -1,0 +1,179 @@
+:root {
+  --bg: #f4f5f7;
+  --card: #ffffff;
+  --border: #e5e7eb;
+  --text: #1f2328;
+  --text-2: #6b7280;
+  --accent: #5b5bd6;
+  --accent-2: #4a4ac0;
+  --danger: #e5484d;
+  --shadow: 0 6px 24px rgba(17, 24, 39, 0.08);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 14px;
+  overflow: hidden;
+}
+
+body { display: flex; flex-direction: column; }
+
+/* —— 标题栏 —— */
+.titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 46px;
+  padding: 0 12px 0 16px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.titlebar-left { display: flex; align-items: center; gap: 8px; }
+.logo-dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: linear-gradient(135deg, #7c7cf0, #5b5bd6);
+}
+.title { font-weight: 600; font-size: 14px; }
+.titlebar-right { display: flex; -webkit-app-region: no-drag; }
+.win-btn {
+  width: 40px; height: 32px;
+  border: none; background: transparent;
+  color: var(--text-2); font-size: 16px;
+  border-radius: 8px; cursor: pointer;
+}
+.win-btn:hover { background: #eef0f3; color: var(--text); }
+.win-close:hover { background: var(--danger); color: #fff; }
+
+/* —— 标签页 —— */
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  flex: 1;
+  height: 34px;
+  border: none; background: transparent;
+  color: var(--text-2); font-size: 13px;
+  border-radius: 8px; cursor: pointer;
+  transition: all .15s;
+}
+.tab:hover { background: #eef0f3; color: var(--text); }
+.tab.active { background: #eeeefb; color: var(--accent-2); font-weight: 600; }
+
+/* —— 内容区 —— */
+.content { flex: 1; overflow: hidden; }
+.view { display: none; height: 100%; flex-direction: column; padding: 14px; }
+.view.active { display: flex; }
+.view-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 12px;
+}
+.view-head h2 { font-size: 16px; font-weight: 600; }
+
+.btn {
+  border: none; border-radius: 8px; cursor: pointer;
+  font-size: 13px; padding: 7px 14px;
+}
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary:hover { background: var(--accent-2); }
+.btn-ghost { background: #eef0f3; color: var(--text); }
+.btn-ghost:hover { background: #e3e5ea; }
+
+/* —— 统计表格 —— */
+.table-wrap { flex: 1; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table.stats { width: 100%; border-collapse: collapse; min-width: 780px; }
+table.stats th, table.stats td {
+  border-bottom: 1px solid var(--border);
+  padding: 6px 8px; text-align: left; white-space: nowrap;
+}
+table.stats th {
+  position: sticky; top: 0; background: #fafbfc; z-index: 1;
+  font-size: 12px; color: var(--text-2); font-weight: 600;
+}
+table.stats td input, table.stats td select {
+  width: 100%; min-width: 78px;
+  border: 1px solid transparent; background: transparent;
+  padding: 5px 6px; border-radius: 6px; font-size: 13px;
+  color: var(--text); outline: none;
+}
+table.stats td input:hover, table.stats td select:hover { border-color: var(--border); background: #fafbfc; }
+table.stats td input:focus, table.stats td select:focus { border-color: var(--accent); background: #fff; }
+td.cell-score { font-weight: 600; color: var(--accent-2); }
+td.cell-num { color: var(--text-2); }
+.row-del { border: none; background: transparent; color: var(--text-2); cursor: pointer; font-size: 16px; padding: 4px 8px; border-radius: 6px; }
+.row-del:hover { color: var(--danger); background: #fdecec; }
+.add-row { border: none; background: transparent; color: var(--accent); font-size: 20px; cursor: pointer; width: 100%; padding: 8px; }
+.add-row:hover { background: #f5f5fd; }
+
+.stats-footer {
+  display: flex; gap: 24px; align-items: center;
+  padding: 12px 4px 0; font-size: 14px;
+}
+.stats-footer .sum-item { color: var(--text-2); }
+.stats-footer .sum-item b { color: var(--text); font-size: 16px; margin-left: 4px; }
+
+/* —— 列表（文案/网页/备忘） —— */
+.list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.item {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px;
+  box-shadow: var(--shadow); cursor: pointer;
+  transition: transform .12s, border-color .12s;
+}
+.item:hover { border-color: #c9cbf5; transform: translateY(-1px); }
+.item .item-title { font-weight: 600; margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between; }
+.item .item-content { color: var(--text-2); font-size: 13px; word-break: break-all; }
+.item .item-meta { color: #9ca3af; font-size: 12px; margin-top: 6px; }
+.item-actions { display: flex; gap: 6px; }
+.icon-btn {
+  border: none; background: #f1f2f5; color: var(--text-2);
+  width: 28px; height: 28px; border-radius: 7px; cursor: pointer; font-size: 13px;
+}
+.icon-btn:hover { background: #e6e7eb; color: var(--text); }
+.icon-btn.danger:hover { background: #fdecec; color: var(--danger); }
+.empty { color: #9ca3af; text-align: center; padding: 40px 0; font-size: 13px; }
+
+/* —— 弹窗 —— */
+.modal-mask {
+  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35);
+  display: flex; align-items: center; justify-content: center; z-index: 50;
+}
+.modal {
+  width: 420px; max-width: 92%; max-height: 84%; overflow: auto;
+  background: #fff; border-radius: 14px; padding: 20px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.25);
+}
+.modal h3 { font-size: 16px; margin-bottom: 16px; }
+.field { margin-bottom: 14px; }
+.field label { display: block; font-size: 13px; color: var(--text-2); margin-bottom: 6px; }
+.field input, .field select, .field textarea {
+  width: 100%; border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; font-size: 13px; outline: none; font-family: inherit;
+}
+.field textarea { resize: vertical; min-height: 90px; }
+.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.btn-cancel { background: #eef0f3; color: var(--text); border: none; border-radius: 8px; cursor: pointer; padding: 7px 14px; font-size: 13px; }
+.btn-cancel:hover { background: #e3e5ea; }
+
+/* 计分设置里的行 */
+.score-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+.score-row input { flex: 1; }
+
+/* —— 提示 —— */
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  background: #1f2328; color: #fff; padding: 9px 18px;
+  border-radius: 999px; font-size: 13px; z-index: 99;
+  box-shadow: 0 8px 24px rgba(0,0,0,.2);
+}
