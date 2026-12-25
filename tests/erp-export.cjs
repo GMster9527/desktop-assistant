@@ -15,8 +15,9 @@ function fixture(status) {
   return {names,rows,counts:{...counts},complete:true,warning:''};
 }
 
-function browser({url=origin,top=true,agree=true}={}) {
+function browser({url=origin,pathname='/tasks',top=true,agree=true}={}) {
   const nodes = [], files = [], links = [], calls = [], events = new Map();
+  const alerts=[], location={origin:url,pathname};
   let host, prompts=0;
   const window = {
     addEventListener:(k,f)=>events.set(k,f),
@@ -38,7 +39,7 @@ function browser({url=origin,top=true,agree=true}={}) {
     }
   };
   const context = vm.createContext({
-    window,location:{origin:url},document,Blob,alert(){},
+    window,location,document,Blob,alert(msg){alerts.push(msg);},
     confirm(){prompts++;return agree;},
     URL:{createObjectURL(file){files.push(file);return 'blob:mock';},revokeObjectURL(){}},
     setTimeout(fn){fn();}
@@ -49,7 +50,7 @@ function browser({url=origin,top=true,agree=true}={}) {
     button:label=>nodes.find(n=>n.tag==='button' && n.textContent===label),
     text:()=>nodes.map(n=>n.textContent).join(' '),
     get prompts(){return prompts;},
-    files,links,calls,events
+    files,links,calls,events,alerts,location
   };
 }
 const click = (button,isTrusted=true)=>button.onclick({stopPropagation(){},isTrusted});
@@ -61,6 +62,34 @@ test('only confirmed top-level ERP reads are allowed',async()=>{
     assert.deepEqual(b.calls,[]);
     assert.equal(b.files.length,0);
   }
+});
+test('login page, expiry during a read and redirects before saving never export',async()=>{
+  const page=browser({pathname:'/login'});
+  await page.run();
+  assert.match(page.alerts[0],/请重新登录/);
+  assert.equal(page.prompts,0);
+  assert.deepEqual(page.calls,[]);
+  for (const reason of ['expired','redirect']) {
+    const b=browser();
+    await b.run(s=>{
+      if (s==='审核通过') {
+        if (reason==='expired') throw Error('private mock detail 请重新登录。');
+        b.location.pathname='/login/';
+      }
+      return fixture(s);
+    });
+    assert.deepEqual(b.calls,statuses.slice(0,4));
+    assert.match(b.text(),/审核通过.*未导出.*请重新登录/);
+    assert.doesNotMatch(b.text(),/private mock detail|六项已读完/);
+    assert.equal(b.button('保存明文 JSON'),undefined);
+    assert.equal(b.files.length,0);
+  }
+  const b=browser();
+  await b.run();
+  b.location.pathname='/login';
+  click(b.button('保存明文 JSON'));
+  assert.match(b.alerts[0],/请重新登录/);
+  assert.equal(b.files.length,0);
 });
 test('six completed states, explicit save, one plain JSON file with exact fields', async()=>{
   const b = browser();

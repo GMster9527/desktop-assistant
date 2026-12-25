@@ -26,7 +26,7 @@ function harness(BrowserWindow, session, shell) {
   });
   return {
     events, bridge, ipcMain,
-    open: (e = assistant) => ipcMain['erp-open'](e),
+    open: (e = assistant, fresh = false) => ipcMain['erp-open'](e, fresh),
     cmd: (request, e = assistant) => ipcMain.emit('erp-command', e, request)
   };
 }
@@ -128,11 +128,17 @@ if (process.versions.electron) {
     const h = harness(Window, {
       fromPartition(name) {
         assert.equal(name.startsWith('persist:'), false);
-        partition = Object.assign(new EventEmitter(), {
-          setPermissionCheckHandler: fn => { partition.check = fn; },
-          setPermissionRequestHandler: fn => { partition.request = fn; },
-          clearStorageData: async () => { partition.cleared = true; },
-          webRequest: { onBeforeRequest: fn => { partition.filter = fn; } }
+        const current = partition = Object.assign(new EventEmitter(), {
+          name,
+          setPermissionCheckHandler: fn => { current.check = fn; },
+          setPermissionRequestHandler: fn => { current.request = fn; },
+          clearStorageData: async () => { current.cleared = true; },
+          closeAllConnections: async () => { current.disconnected = true; },
+          webRequest: {
+            onBeforeRequest: fn => { current.filter = fn; },
+            onCompleted: (_,fn) => { current.complete = fn; },
+            onErrorOccurred: (_,fn) => { current.error = fn; }
+          }
         });
         return partition;
       }
@@ -169,6 +175,53 @@ if (process.versions.electron) {
     h.cmd({ kind: 'stop' });
     assert.ok(w.closed && h.session.cleared);
     assert.equal(h.events.at(-1).kind, 'bye');
+  });
+
+  test('主动重新登录关闭旧会话，拒绝外部请求和前一个窗口的迟到事件', async t => {
+    const h = simulated();
+    t.after(h.bridge.dispose);
+    await h.open();
+    const first = h.window, previous = h.session;
+    const post = {url:first.url + '?x=private',method:'POST',statusCode:403};
+    previous.complete(post);
+    assert.deepEqual(h.events.pop(), {kind:'login-status',status:403});
+    assert.match(h.bridge.diagnostic(),/HTTP 403/);
+    previous.error({...post,error:'net::ERR_TIMED_OUT'});
+    assert.deepEqual(h.events.pop(),{kind:'login-status',code:'ERR_TIMED_OUT'});
+    assert.ok(!h.bridge.diagnostic().includes('private'));
+    assert.equal((await h.open({},true)).ok,false);
+    assert.equal(h.window,first);
+    assert.equal((await h.open(undefined,true)).ok,true);
+    assert.ok(first.closed && previous.disconnected && previous.cleared);
+    assert.notEqual(previous.name,h.session.name);
+    assert.equal(h.window.url,first.url);
+    previous.complete(post);
+    first.webContents.emit('did-navigate',{},first.url,401);
+    assert.deepEqual(h.events,[]);
+    assert.equal(h.bridge.diagnostic(),'登录页已打开');
+  });
+
+  test('读取中会话过期只通知一次，下次打开使用新分区，处理后台 302 返回登录页', async t => {
+    const h = simulated();
+    t.after(h.bridge.dispose);
+    await h.open();
+    const first=h.window, login=first.url, home='https://shopifymgr.doub8.com/index';
+    first.url=home;
+    first.out={value:{rows:[['late']]}};
+    h.cmd({kind:'read',status:'待提交',id:1});
+    const rejected={url:home,resourceType:'xhr',statusCode:401};
+    h.session.complete({...rejected,resourceType:'image'});
+    h.session.complete({...rejected,url:'https://example.org/'});
+    assert.deepEqual(h.events,[]);
+    h.session.complete(rejected);
+    h.session.complete(rejected);
+    await pause(5);
+    assert.deepEqual(h.events,[{kind:'expired',reason:'http-401'}]);
+    assert.equal((await h.open()).ok,true);
+    assert.ok(first.closed && first !== h.window);
+    h.window.webContents.emit('did-navigate',{},home,200);
+    h.window.webContents.emit('did-navigate',{},login,200);
+    assert.deepEqual(h.events.at(-1),{kind:'expired',reason:'redirect'});
   });
 
   test('按白名单读取、进度回报、拒绝未知状态、错误来源及重复点击', async t => {

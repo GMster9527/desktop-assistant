@@ -6,6 +6,12 @@ function exportRuiku(collect) {
     alert('请在锐酷 ERP 的「设计 → 所有任务」页面使用此书签。');
     return;
   }
+  const onLogin = () => /^\/login(?:\/|$)/i.test(location.pathname);
+  const loginHint = '未导出。请重新登录锐酷 ERP，在「设计 → 所有任务」选择「仅查看自己」并搜索后重新导出。';
+  if (onLogin()) {
+    alert(loginHint);
+    return;
+  }
   if (document.getElementById(id)) {
     alert('页面上已有导出面板，请先完成或关闭本次导出。');
     return;
@@ -47,6 +53,11 @@ function exportRuiku(collect) {
 
   function save(event) {
     if (!event.isTrusted || aborted() || blocks.length !== states.length) return;
+    if (onLogin()) {
+      close();
+      alert(loginHint);
+      return;
+    }
     let url;
     try {
       const file = new Blob([JSON.stringify({format:'blackhole-ruiku-v1',blocks})],{type:'application/json;charset=utf-8'});
@@ -75,6 +86,7 @@ function exportRuiku(collect) {
           if (!aborted()) notice.textContent = label + ' · 第 ' + p.pages + ' 页 · 已读 ' + p.rows + ' 条';
         }, aborted);
         if (aborted()) return;
+        if (onLogin()) throw Error(loginHint);
         const {names, rows, counts, complete, warning} = result;
         if (complete !== true || warning || !Array.isArray(names) || !names.includes('需求编号') ||
             !Array.isArray(rows) || rows.length !== counts[status] ||
@@ -90,10 +102,12 @@ function exportRuiku(collect) {
       }
       notice.textContent = '六项已读完，共 ' + totals['全部'] + ' 条个人任务。JSON 含发布人等明文信息，请妥善保管，导入后可删除。';
       button('保存明文 JSON',save);
-    } catch {
+    } catch (err) {
       blocks.length = 0;
       if (aborted()) return;
-      notice.textContent = '「' + status + '」读取失败或不完整，未导出。请确认「仅查看自己」，重新搜索并等列表加载后重试。';
+      notice.textContent = '「' + status + '」' + (onLogin() || String(err?.message).includes('请重新登录')
+        ? loginHint
+        : '读取失败或不完整，未导出。请确认「仅查看自己」，重新搜索并等列表加载后重试。');
     }
     cancel.textContent = '关闭';
   }

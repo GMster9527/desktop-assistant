@@ -16,15 +16,16 @@ app.once('quit', () => {
 });
 
 const fixed = process.platform === 'win32' || process.platform === 'linux';
-let tray, shortcut, shape;
+let tray, shortcut, centerShortcut, shape;
 const setTip = Tray.prototype.setToolTip;
 Tray.prototype.setToolTip = function (...args) {
   tray = this;
   return setTip.apply(this, args);
 };
 globalShortcut.register = (accelerator, callback) => {
-  assert.equal(accelerator, 'CommandOrControl+Alt+A');
-  shortcut = callback;
+  if (accelerator === 'CommandOrControl+Alt+A') shortcut = callback;
+  else if (accelerator === 'CommandOrControl+Alt+C') centerShortcut = callback;
+  else assert.fail('未知快捷键 ' + accelerator);
   return true;
 };
 
@@ -96,11 +97,49 @@ async function check(win) {
   assert.equal(win.isAlwaysOnTop(), false);
   await click('#btn-pin');
   await until(() => win.isAlwaysOnTop(), '面板置顶');
-  win.setPosition(win.getBounds().x + 6, win.getBounds().y + 6);
+  const offset = () => win.setPosition(win.getBounds().x + 6, win.getBounds().y + 6);
+  win.emit('will-move');
+  offset();
   const adjusted = win.getBounds();
+  await pause(260);
+  assert.deepEqual(win.getBounds(), adjusted, '面板手动拖动后停止延迟校正');
+
+  let menu;
+  tray.popUpContextMenu = value => { menu = value; };
+  tray.emit('right-click');
+  assert.equal(menu.items[0].label, '黑洞助理 ' + require('../package.json').version);
+  assert.equal(menu.items[0].enabled, false);
+  const { dialog, clipboard } = require('electron');
+  const message = dialog.showMessageBox, write = clipboard.writeText;
+  let diagnostic, copied;
+  try {
+    dialog.showMessageBox = async options => { diagnostic=options.detail; return { response:1 }; };
+    clipboard.writeText = text => { copied=text; };
+    menu.items.find(item => item.label === '查看诊断信息…').click();
+    await pause(20);
+    assert.match(diagnostic, /中心偏移 X .*? \/ Y .*? DIP/);
+    assert.match(diagnostic, /ERP 最近状态.*未连接/);
+    assert.equal(copied,diagnostic);
+  } finally {
+    dialog.showMessageBox=message;
+    clipboard.writeText=write;
+  }
+  menu.items.find(item => item.label === '主面板居中').click();
+  centered();
+  offset();
   tray.emit('click');
-  assert.deepEqual(win.getBounds(), adjusted, '已打开的面板重新激活时保留位置');
+  centered();
+  offset();
+  centerShortcut();
+  centered();
+  offset();
+  app.emit('second-instance', {}, [], '', {});
+  centered();
+  offset();
+  screen.emit('display-metrics-changed', {}, screen.getPrimaryDisplay(), ['scaleFactor']);
+  centered();
   assert.ok(win.isAlwaysOnTop());
+  assert.equal(await read('document.querySelector("#btn-pin").getAttribute("aria-pressed")'), 'true');
   await click('#btn-pin');
   await until(() => !win.isAlwaysOnTop(), '取消置顶');
   console.log('✓ 悬浮球启动、预加载桥、展开面板和置顶切换');
@@ -221,6 +260,15 @@ async function check(win) {
   }
   await until(panel, '双击悬浮球');
   centered();
+  // 模拟系统在 show() 返回后异步恢复了旧位置。检查实际窗口和面板内容。
+  offset();
+  await pause(260);
+  centered();
+  const panelDelta = await read(`(() => {
+    const r = document.querySelector('#panel').getBoundingClientRect();
+    return [r.left + r.width / 2 - innerWidth / 2, r.top + r.height / 2 - innerHeight / 2];
+  })()`);
+  assert.ok(panelDelta.every(d => Math.abs(d) < 1), '可见面板与原生窗口同心');
   cursor = { x: pos[0] + 3, y: pos[1] + 3 };
   shortcut();
   await until(ball, '快捷键收起');
@@ -256,14 +304,23 @@ async function check(win) {
   assert.ok(Math.abs(y + rect.y + rect.height/2 - origin[1] - 32) < 2, '悬浮球纵向锚点');
   await click('[data-quick=tasks]');
   await until(() => visible('#tasks'), '通过菜单进入需求任务');
+  centered();
   await read('window.api.hide()');
   await until(() => !win.isVisible(), '隐藏到托盘');
   assert.equal(win.isDestroyed(), false);
   tray.emit('click');
   await until(panel, '托盘单击恢复');
+  centered();
   assert.equal(win.isAlwaysOnTop(), false);
   assert.equal(await score(), '20');
-  console.log('✓ 双击居中、X 收起、重开、快捷键、悬停锚点、托盘隐藏与恢复');
+  shortcut();
+  await until(ball, '快捷键收起');
+  await pause(260);
+  assert.deepEqual(win.getBounds(), canvas, '收起后延迟校正不能移动悬浮球');
+  shortcut();
+  await until(panel, '快捷键恢复');
+  centered();
+  console.log('✓ 双击居中与显示后复查、X 收起、重开、快捷键、悬停锚点、托盘隐藏与恢复');
 }
 
 const fail = error => { console.error(error); app.exit(1); };

@@ -5,7 +5,6 @@ async function collectRuiku(status, progress, aborted) {
   const states = ['待提交','待审核','审核失败','审核通过','已作废','全部'];
   const fields = ['需求编号','需求优先级','需求类型等级','进展状态','需求名称','任务类型','需求明细数','需求发布人','需求发布时间','需求开始时间','预计完成日期','交稿截止时间','当前任务数','总任务数','任务已提交','剩余未提交数','审核状态','提交状态','需求状态'];
   const fail = msg => { throw new Error(msg); };
-  const guard = () => { if (aborted?.()) fail('读取已取消。'); };
   if (location.origin !== origin || !states.includes(status)) fail('请在锐酷 ERP 的所有任务页选择有效状态。');
   const visible = el => {
     if (!el?.isConnected || !el.getClientRects().length) return false;
@@ -31,14 +30,29 @@ async function collectRuiku(status, progress, aborted) {
     }
     return [...groups.values()].filter(g=>states.every(s=>g.get(s)));
   }
-  function sources(doc) {
-    const docs = tabs(doc).map(()=>doc);
+  const expired = new Error('ERP 登录已失效，请重新登录。');
+  const denied = new Error('ERP 登录失败，请重新登录。');
+  const notices = '[role=alert],[role=alertdialog],[role=dialog],[role=status],dialog[open],.alert,.toast,.modal-body,.layui-layer-content,.layui-layer-msg,.layui-layer-dialog,.el-message,.el-message-box__message,.el-notification,.ant-message,.ant-notification';
+  // 每次重新从顶层查找可见的同源页面，翻页时任务 iframe 可能已被登录页替换。
+  function inspect(doc, sources) {
+    if (/^\/login(?:\/|$)/i.test(doc.location.pathname)) throw expired;
+    for (const notice of listed(doc,notices)) {
+      const tableSelector='table,[role=table],[role=grid]';
+      if (notice.closest(tableSelector) || notice.querySelector(tableSelector)) continue;
+      const msg=compact(notice);
+      if (/登录失败/.test(msg)) throw denied;
+      if (/(?:登录(?:状态)?|会话)(?:已|已经)?(?:超时|过期|失效)|请(?:您)?重新登录/.test(msg)) throw expired;
+    }
+    if (sources) sources.push(...tabs(doc).map(()=>doc));
     for (const f of listed(doc,'iframe')) {
       let d;
       try { d=f.contentDocument; if (!d || d.location.origin !== origin) continue; } catch {continue;}
-      docs.push(...sources(d));
+      inspect(d,sources);
     }
-    return docs;
+  }
+  function guard(sources) {
+    if (aborted?.()) fail('读取已取消。');
+    inspect(document,sources);
   }
   function scope(doc) {
     let own=false, team=false;
@@ -140,7 +154,6 @@ async function collectRuiku(status, progress, aborted) {
     const deadline=Date.now()+13000;
     let since=0, last='', selectedOnce=false;
     while(Date.now()<deadline) {
-      guard();
       const c=control(doc);
       if (c.on) selectedOnce=true;
       if (!c.on && (selectedOnce || !changingTab)) fail('任务状态已切换，已停止读取。');
@@ -161,16 +174,16 @@ async function collectRuiku(status, progress, aborted) {
       } else since=0;
       await wait(180);
     }
+    guard();
     fail('无法确认「'+status+'」的新表格已加载，请检查页签、加载情况与分页。');
   }
-  guard();
   // 主窗口就绪后，任务 iframe 和 Bootstrap 表头还可能异步加载。
   // 等待期间不切页不刷新，每次都重新核对可见列表和个人范围。
   const deadline=Date.now()+3600;
   let doc, first, prior;
   for (;;) {
-    guard();
-    const docs=sources(document);
+    const docs=[];
+    guard(docs);
     if (docs.length>1) fail('发现多个任务列表，请在「所有任务」只保留一个可见列表。');
     doc=docs[0];
     if (doc) {
@@ -224,7 +237,11 @@ async function collectRuiku(status, progress, aborted) {
       if (!control(doc).on) fail('页签已切换，已停止。');
       click(bar.button);
       current=await settled(doc,current,false);
-    } catch(err) {guard();issues.add(err.message);break;}
+    } catch(err) {
+      // 会话失效时本次读取作废，不能把前几页作为部分成功返回。
+      if (err===expired || err===denied) throw err;
+      guard();issues.add(err.message);break;
+    }
   }
   if (total==null) issues.add('未显示该页签总数，无法校验完整性。');
   else if (total!==rows.length) issues.add('页签显示 '+total+' 条，实际读取 '+rows.length+' 条。');

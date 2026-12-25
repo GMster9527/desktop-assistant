@@ -3,6 +3,8 @@ const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativ
 const { createUninstall } = require('./uninstall');
 const path = require('path');
 const { registerERP } = require('./erp-window');
+const { centeredBounds, centerWindow, cancelCentering } = require('./window-placement');
+const { version } = require('./package.json');
 const { pathToFileURL } = require('node:url');
 const { createBaiduTranslator } = require('./baidu');
 const { createBaiduSettings } = require('./baidu-settings');
@@ -153,6 +155,9 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     mainWindow.webContents.on('render-process-gone', () => stopTranslation());
     mainWindow.on('hide', () => stopTranslation());
+    mainWindow.on('restore', () => {
+      if (mode === 'panel' && !hiddenToTray) centerPanel();
+    });
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
     // 面板 X 由渲染层收起成球。Alt+F4 等原生关闭请求隐藏到托盘。
@@ -223,15 +228,11 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     sendAnchor();
   }
 
-  function placePanel(wa, cx, cy) {
-    const width = Math.min(PANEL.w, wa.width - 24);
-    const height = Math.min(PANEL.h, wa.height - 24);
-    const x = clamp(Math.round(cx - width / 2), wa.x + 8, wa.x + wa.width - width - 8);
-    const y = clamp(Math.round(cy - height / 2), wa.y + 8, wa.y + wa.height - height - 8);
-    mainWindow.setBounds({ x, y, width, height });
+  function centerPanel(wa = screen.getDisplayMatching(mainWindow.getBounds()).workArea) {
+    centerWindow(mainWindow, wa, PANEL.w, PANEL.h);
   }
 
-  // 拔掉显示器、调整分辨率或任务栏时，保留手动置顶状态和可见面板的位置。
+  // 缩放、任务栏和显示器变化后重新读取工作区，不沿用旧分辨率下的中心。
   function fitToDisplays() {
     if (!mainWindow) return;
     stopDrag();
@@ -240,45 +241,43 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
       mainWindow.webContents.send('mode-changed', 'ball');
     } else {
       ballPos = fitBall(ballPos);
-      const b = mainWindow.getBounds();
-      placePanel(screen.getDisplayMatching(b).workArea, b.x + b.width / 2, b.y + b.height / 2);
+      centerPanel();
     }
   }
 
-  function setMode(next) {
-    if (!mainWindow) return mode;
-    stopDrag();
-
-    if (next === 'panel') {
-      stopCursorWatch();
-      const wa = ballWorkArea(ballPos);
-      placePanel(wa, wa.x + wa.width / 2, wa.y + wa.height / 2);
-      if (canShape) mainWindow.setShape([]);
-      mainWindow.setAlwaysOnTop(false);
-      mainWindow.setSkipTaskbar(false);
-      mode = 'panel';
-    } else {
-      stopTranslation();
-      restoreBall();
-      mainWindow.setAlwaysOnTop(true);
-      mainWindow.setSkipTaskbar(true);
-      mode = 'ball';
-      // 面板缩回时，窗口移到静止的鼠标下也会触发一次 mouseenter。
-      if (overBall(screen.getCursorScreenPoint())) watchCursor(true);
-    }
+  function collapsePanel() {
+    cancelCentering(mainWindow);
+    stopTranslation();
+    restoreBall();
+    mainWindow.setAlwaysOnTop(true);
+    mainWindow.setSkipTaskbar(true);
+    mode = 'ball';
+    // 面板缩回时，窗口移到静止的鼠标下也会触发一次 mouseenter。
+    if (overBall(screen.getCursorScreenPoint())) watchCursor(true);
     return mode;
   }
 
   function showPanel() {
     if (!mainWindow) return;
+    stopDrag();
+    stopCursorWatch();
+    const opening = mode === 'ball' || hiddenToTray;
     hiddenToTray = false;
-    if (mode === 'panel' && mainWindow.isVisible()) {
-      mainWindow.show();
-      return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    // 从球打开时固定目标屏，不能用扩展菜单或跨屏移动前的原生窗口选屏。
+    const wa = opening ? ballWorkArea(ballPos) : screen.getDisplayMatching(mainWindow.getBounds()).workArea;
+    if (opening) {
+      mode = 'panel';
+      if (canShape) mainWindow.setShape([]);
+      mainWindow.setAlwaysOnTop(false);
+      mainWindow.setSkipTaskbar(false);
+      mainWindow.setBounds(centeredBounds(wa, PANEL.w, PANEL.h));
     }
-    setMode('panel');
     mainWindow.show();
-    mainWindow.webContents.send('mode-changed', 'panel');
+    centerPanel(wa);
+    // 已展开时只调整原生窗口，不重置置顶按钮和编辑状态。
+    if (opening) mainWindow.webContents.send('mode-changed', 'panel');
+    return mode;
   }
 
   function hideToTray() {
@@ -290,17 +289,41 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
 
   function togglePanel() {
     if (!mainWindow) return;
-    if (mainWindow.isVisible() && mode === 'panel') {
-      setMode('ball');
+    if (mainWindow.isVisible() && !mainWindow.isMinimized() && mode === 'panel') {
+      collapsePanel();
       mainWindow.webContents.send('mode-changed', 'ball');
     } else {
       showPanel();
     }
   }
 
+  // 诊断只显示尺寸、相对偏移和连接状态，不收集桌面内容或 ERP 表单。
+  async function showDiagnostics() {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const b = mainWindow.getBounds();
+    const display = mode === 'panel' ? screen.getDisplayMatching(b) :
+      screen.getDisplayNearestPoint({ x: ballPos[0] + BALL / 2, y: ballPos[1] + BALL / 2 });
+    const wa = display.workArea;
+    const dx = b.x - wa.x + (b.width - wa.width) / 2;
+    const dy = b.y - wa.y + (b.height - wa.height) / 2;
+    const detail = [
+      '黑洞助理 ' + version,
+      '工作区 ' + wa.width + ' × ' + wa.height + ' DIP，缩放 ' + Math.round(display.scaleFactor * 100) + '%',
+      mode === 'panel' ? '主面板 ' + b.width + ' × ' + b.height + ' DIP，中心偏移 X ' + dx + ' / Y ' + dy + ' DIP' : '当前为悬浮球模式',
+      'ERP 最近状态　' + erp.diagnostic()
+    ].join('\n');
+    const { response } = await dialog.showMessageBox({
+      type: 'info', title: '黑洞助理', message: '窗口和登录诊断', detail,
+      buttons: ['关闭', '复制信息'], defaultId: 0, cancelId: 0
+    });
+    if (response === 1) clipboard.writeText(detail);
+  }
+
   function buildContextMenu() {
     return Menu.buildFromTemplate([
-      { label: '展开面板', click: () => showPanel() },
+      { label: '黑洞助理 ' + version, enabled: false },
+      { label: mode === 'panel' && !hiddenToTray ? '主面板居中' : '展开面板', click: () => showPanel() },
+      { label: '查看诊断信息…', click: showDiagnostics },
       { label: '隐藏到托盘', click: () => hideToTray() },
       { type: 'separator' },
       { label: '开机自启', type: 'checkbox', checked: openAtLogin, click: (item) => {
@@ -349,7 +372,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
   });
 
   ipcMain.handle('window-toggle-mode', () => {
-    return setMode(mode === 'ball' ? 'panel' : 'ball');
+    return mode === 'ball' ? showPanel() : collapsePanel();
   });
 
   // —— 悬浮球拖动（主进程跟随鼠标，含贴边吸附） ——
@@ -423,7 +446,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
   });
 
   app.whenReady().then(() => {
-    erp = registerERP({ BrowserWindow, ipcMain, session, shell, fromAssistant, getMainWindow: () => mainWindow });
+    erp = registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, showPanel, fromAssistant, getMainWindow: () => mainWindow });
     preferences = createBaiduSettings({ safeStorage, directory: app.getPath('userData') });
     openAtLogin = app.getLoginItemSettings().openAtLogin;
     createWindow();
@@ -432,6 +455,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     screen.on('display-removed', fitToDisplays);
     screen.on('display-metrics-changed', fitToDisplays);
     globalShortcut.register('CommandOrControl+Alt+A', () => togglePanel());
+    globalShortcut.register('CommandOrControl+Alt+C', () => showPanel());
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

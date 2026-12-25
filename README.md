@@ -1,8 +1,16 @@
-# 黑洞助理 · 0.4.2
+# 黑洞助理 · 0.4.3
 
 Windows 桌面悬浮球，使用 Electron 31 和原生 HTML、CSS、JavaScript。包含锐酷 ERP 个人设计任务、月度需求统计、常用文案、常用网页、随手备忘和中英翻译。运行桌面版无需额外构建前端。
 
-从旧版升级时，先在系统托盘右键选择「退出」，再运行新安装包。保留原应用 ID 和本机数据目录。更新后可在屏幕边角反复移入、移出悬浮球，检查球心是否固定、面板收起后是否能再次展开。
+从旧版升级时，先在系统托盘右键选择「退出」，再运行新安装包。保留原应用 ID 和本机数据目录。安装后右键托盘图标，菜单第一行应为「黑洞助理 0.4.3」。
+
+### 0.4.3 登录与主面板
+
+- **长时间未操作后无法读取**　点击锐酷窗口顶部或助理连接框里的「重新登录」。助理关闭旧 ERP 窗口，打开新的临时会话。请先保存在旧网页中尚未提交的内容。此操作不影响常用浏览器的登录状态。「前往 ERP」用于切回已有窗口。
+- **读取中登录过期**　如果识别到登录页、会话失效提示或 HTTP 401、419、440，助理会停止本轮拉取，保留先前已完成的结果。重新登录并搜索个人任务后，再点「拉取六项」更新全部。助理不保存或自动填写 ERP 密码。
+- **首次登录就失败**　网页返回 HTTP 200 只代表收到了响应。若锐酷仍提示失败，可用 Chrome 或 Edge 重新登录官网，再用下方「浏览器读取」流程。原有读取书签需要重新添加才能使用新版失效检测。
+- **双击悬浮球**　主面板在悬浮球所在屏幕的工作区居中。切换窗口样式并显示后，助理按窗口实际尺寸复查位置。手动拖动会停止校正。按 Ctrl+Alt+C 或在面板打开时右键托盘选择「主面板居中」可以复位。
+- **反馈问题**　保持面板打开且不要拖动，右键托盘选择「查看诊断信息… → 复制信息」。内容包含版本、显示工作区、缩放、窗口尺寸、相对中心的偏移和最近一次 ERP 连接状态。仅在点击复制后写入剪贴板，不上传。请勿发送登录截图、密码或 Cookie。
 
 ## 读取锐酷 ERP 个人任务
 
@@ -74,7 +82,7 @@ npm start
 | `npm run test:translation` | 通过 Node.js 测试签名、模拟响应、限速、取消、配置和实时输入，无需真实密钥 |
 | `npm run test:erp` | 测试模拟个人表格、跨页、取消、隔离与面板联动，使用本机样例，无需真实账号 |
 | `npm run test:uninstall` | 模拟卸载确认、取消、重复点击和启动失败，不运行真实卸载程序 |
-| `npm test` | 在临时用户目录中运行 Electron 交互测试，需要图形桌面 |
+| `npm test` | 测试跨屏定位和缩放，再在临时用户目录中运行 Electron 交互测试，需要图形桌面 |
 | `npm run dist` | 在 Windows 上用 electron-builder 生成 NSIS 安装程序 |
 
 浏览器预览默认进入「需求任务」，可在地址末尾加 `#corner` 查看边角菜单，加 `#stats` 直达需求统计，加 `#levels` 查看等级明细，加 `#styles` 进入样式选择页，加 `#translate` 试用本地自动翻译。预览有示例数据，悬浮球和托盘行为在页面内模拟。预览中的需求数据保存在当前浏览器，其他模块是临时演示。桌面版不预填示例，正常使用本机存储。
@@ -113,7 +121,7 @@ npm start
 | `renderer/erp-native.js`、`renderer/tasks.js`、`renderer/tasks.css` | 桌面连接、拉取队列、六项计数、明细、重试与停止 |
 | `renderer/webdata.js`、`renderer/webdata.css` | 表格预览、映射、导入校验与去重 |
 | `renderer/workspace.js`、`renderer/workspace.css`、`renderer/levels.js` | 星空动效、侧边栏与等级面板 |
-| `main.js` | 单实例、窗口、跨屏定位、拖动吸附、系统托盘、快捷键和开机自启 |
+| `main.js`、`window-placement.js` | 单实例、窗口、显示后居中、跨屏定位、拖动吸附、系统托盘、诊断、快捷键和开机自启 |
 | `preload.js` | 通过 contextBridge 暴露 `window.api`，渲染进程不启用 Node.js |
 | `renderer/index.html`、`renderer/styles.css` | 面板结构、响应式布局、深浅色和主题样式 |
 | `renderer/app.js` | `orbitLayout` 菜单位置、`fly` 弹出动效、页面切换、弹窗及数据读写 |
@@ -131,7 +139,7 @@ npm start
 
 | window.api | 主进程通道 | 用途 |
 | --- | --- | --- |
-| `openERP` / `erpCommand` / `onERP` | `erp-open` / `erp-command` / `erp-event` | 主面板可请求连接、在同站打开首页、打开本地书签说明，或读取指定状态。返回页面状态、进度、结果或错误 |
+| `openERP` / `erpCommand` / `onERP` | `erp-open` / `erp-command` / `erp-event` | `openERP(true)` 重新建立临时会话。支持同站打开首页、打开书签说明和按状态读取。返回页面状态、失效通知、进度、结果或错误 |
 | `getBaiduStatus` / `saveBaiduSettings` / `clearBaiduSettings` | `baidu-status` / `baidu-save` / `baidu-clear` | 读取状态及保存、清除配置，状态不返回密钥 |
 | `translateBaidu` / `cancelBaidu` | `baidu-translate` / `baidu-cancel` | 发起或取消指定编号的翻译任务 |
 | `copyText` / `openUrl` | `copy-text` / `open-url` | 剪贴板、默认浏览器 |

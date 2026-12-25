@@ -18,8 +18,8 @@ const rows = keys.slice(0,5).filter(k=>counts[k]).map((k,i)=>
   ['TASK0'+i,'方案'+i,'发布人'+k,'常规视频（条）','2026-12-25','当前任务数：8',k,'进行中']);
 const requests = [];
 let slow = false, fail = false;
-let openCount = 0;
-ipcMain.handle('erp-open',()=>++openCount === 1 ?
+const opens = [];
+ipcMain.handle('erp-open',(_,fresh)=>opens.push(fresh) === 1 ?
   {ok:false, message:'无法解析锐酷域名（ERR_NAME_NOT_RESOLVED）'} : {ok:true});
 ipcMain.handle('baidu-status',()=>({configured:false}));
 ipcMain.on('erp-command',(event, {kind,id,status})=>{
@@ -56,6 +56,9 @@ async function test(){
  await hit('#rk-open-erp');
  await until('!$("#rk-read-now").disabled');
  assert.equal(await ev('$("#rk-fallback").hidden && !$("#rk-read-now").hidden'),true);
+ await hit('#rk-link #rk-relogin');
+ await until('!$("#rk-read-now").disabled && $("#rk-guide-state").innerText.includes("全新登录窗口")');
+ assert.deepEqual(opens,[false,false,true]);
  await hit('#rk-read-now');
  await until('!rk.job && rk.sets.size===6 && rkVisible().length===4');
  assert.deepEqual(requests,keys);
@@ -84,6 +87,24 @@ async function test(){
  await until('current==="webdata" && $("#wd-tally").innerText.includes("可导入 1 条")');
  assert.equal(await ev('readData("stats.rows").length'),0);
  await hit('#back-tasks');
+ slow=true;
+ const before=requests.length;
+ await hit('#task-fetch');
+ await until('!!rk.job && !!$("#rk-stop")');
+ for(let i=0;i<30 && requests.length===before;i++) await wait(10);
+ assert.equal(requests.length,before+1);
+ c.send('erp-event',{kind:'expired',reason:'http-401'});
+ await until('!rk.job && rk.action==="expired" && !!$("#rk-relogin")');
+ assert.equal(await ev('rk.notice.includes("401") && rk.sets.size===6 && !rk.connected'),true);
+ await wait(860);
+ assert.equal(requests.length,before+1);
+ slow=false;
+ await hit('#rk-relogin');
+ await until('!!$("#rk-read-now") && !$("#rk-read-now").disabled');
+ assert.equal(opens.at(-1),true);
+ await hit('#rk-read-now');
+ await until('!rk.job && rk.connected && rkVisible().length===4');
+ assert.deepEqual(requests.slice(before+1),keys);
  await hit('#rk-disconnect');
  await until('!rk.connected && rk.sets.size===6');
  await hit('#task-browser');
@@ -111,6 +132,6 @@ async function test(){
  assert.equal(await ev('rkVisible()[0].publisher'), '发布人待提交');
  assert.equal(await ev('readData("stats.rows").length'),0);
  assert.deepEqual(errors,[]);
- console.log('PASS 六项批量与单项、空状态、发布人、失败保留、停止和迟到数据、核对、断开');
+ console.log('PASS 六项批量与单项、发布人、失败保留、迟到数据、会话过期与重新登录、核对、断开');
 }
 app.whenReady().then(test).then(()=>app.exit(0),e=>{console.error(e);app.exit(1)});

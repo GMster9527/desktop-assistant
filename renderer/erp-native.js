@@ -1,10 +1,10 @@
 // The login window has its own session. This bridge carries read-only task
 // commands and results, never the sign-in form or the page's session data.
 let openingERP = null;
-async function showERPWindow() {
+async function showERPWindow(fresh = false) {
   if (openingERP) return openingERP;
   const no = '助理未收到登录窗口的响应，请退出后重试。（ERP_IPC）';
-  openingERP = bridge.openERP().catch(() => ({ok:false,message:no}));
+  openingERP = bridge.openERP(fresh === true).catch(() => ({ok:false,message:no}));
   try {
     const result=await openingERP;
     if (!result?.ok) {
@@ -18,13 +18,64 @@ async function showERPWindow() {
   }
 }
 
+function restartLogin(mode=rk.job?.mode || rk.pairing || 'batch') {
+  if (openingERP) return;
+  if (modal.open && !$('#rk-link')) {
+    toast('请先关闭当前对话框，再重新登录。');
+    return;
+  }
+  if (current!=='tasks') switchTab('tasks');
+  rkFinishLink(false);
+  rk.action='';
+  rk.notice='';
+  rkPaint();
+  rkGuide(rkKeys.includes(mode) ? mode : 'batch',true);
+}
+
+function sessionExpired(reason) {
+  const mode=rk.job?.mode || rk.pairing || 'batch';
+  rkFinishLink(false);
+  rk.retryMode=mode;
+  rk.action='expired';
+  const code=/^http-(401|419|440)$/.test(reason) ? '（HTTP '+reason.slice(5)+'）' : '';
+  rk.notice='锐酷登录已失效'+code+'。请重新登录后再拉取。';
+  if ($('#rk-link')) {
+    const button=$('#rk-link #rk-relogin');
+    if (button) button.id='rk-modal-reset';
+    $('#rk-read-now').disabled=true;
+    $('#rk-home').disabled=true;
+    $('#rk-open-erp').disabled=true;
+    $('#rk-guide-state').classList.add('rk-error');
+    rkPairStatus(rk.notice);
+  }
+  rkPaint();
+}
+
 bridge.onERP(data => {
   if (!data || typeof data.kind !== 'string') return;
+  if (data.kind === 'expired') return sessionExpired(data.reason);
+  if (data.kind === 'restart') return restartLogin(rk.retryMode || rk.job?.mode || rk.pairing || 'batch');
+  if (data.kind === 'back') {
+    if (!modal.open) {
+      if (current!=='tasks') switchTab('tasks');
+      if (rk.pairing) rkGuide(rk.pairing);
+    }
+    return;
+  }
+  if (data.kind === 'browser-error') return toast('请在常用浏览器中打开锐酷官网。');
+  if (data.kind === 'login-status') {
+    const code=data.code || 'HTTP '+data.status;
+    const status='登录请求返回 '+code+'。请以锐酷提示为准，失败时可重新登录或使用浏览器。';
+    if ($('#rk-link')) rkPairStatus(status);
+    else if (rk.pairing) { rk.loginStatus=status; rkPaint(); }
+    return;
+  }
   if (data.kind === 'guide-error') {
     if ($('#rk-browser-guide')) rkPairStatus('无法打开本机说明页，请检查默认浏览器设置。');
     return;
   }
   if (data.kind === 'page') {
+    rk.loginStatus='';
     if ($('#rk-link')) {
       const info = {
         login: '仍在登录页。请核对锐酷提示，或使用「浏览器读取」。',
@@ -46,11 +97,12 @@ bridge.onERP(data => {
   if (rk.connected) rkTakeMessage(data);
 });
 
-function rkGuide(mode='batch') {
+function rkGuide(mode='batch', fresh=false) {
   if (rk.job || !(mode==='batch' || rkKeys.includes(mode))) return;
+  if (rk.action==='expired') return restartLogin(mode);
   const label = mode==='batch' ? '拉取六项' : '拉取「'+mode+'」';
   openModal('从锐酷 ERP 读取',`<div class="task-guide" id="rk-link">
-    <p class="rk-lead">在独立窗口登录锐酷 ERP，完成搜索后回到黑洞助理。</p>
+    <p class="rk-lead">在锐酷窗口中登录。如长时间未操作或登录失败，点「重新登录」开启全新会话。</p>
     <div class="rk-guide-row"><b>1</b><div>进入「设计 → 所有任务」<small>选择「仅查看自己」并点击搜索，等表格加载完成。请保留 ERP 窗口。</small></div></div>
     <div class="rk-guide-row"><b>2</b><div>回到这里，点击「${label}」<small>助理会切换任务状态和页码。读取期间请勿操作任务表。不会提交、退回或修改任何任务。</small></div></div>
     <div id="rk-guide-state" role="status">正在打开 ERP 登录页…</div>
@@ -66,11 +118,16 @@ function rkGuide(mode='batch') {
       <button type="button" class="btn secondary" disabled id="rk-home">进入后台</button>
       <button type="button" class="btn primary" id="rk-read-now" disabled>${icon('download')}${label}</button>
     </div>
-    <p class="hint">已登录但没有跳转时，点「进入后台」。如果锐酷提示登录失败，可改用常用浏览器。关闭此 ERP 窗口后需重新登录。</p>
-    <div class="detail-controls"><button type="button" class="btn secondary" id="rk-via-browser">${icon('open')}浏览器读取</button></div>
+    <p class="hint">重新登录会关闭助理中的旧 ERP 窗口，浏览器中的登录不受影响。已登录但没有跳转时可点「进入后台」。</p>
+    <div class="detail-controls">
+      <button type="button" class="btn secondary" id="rk-via-browser">${icon('open')}浏览器读取</button>
+      <button type="button" class="btn secondary" id="rk-relogin">重新登录</button>
+    </div>
   </div>`, null);
   const start=$('#rk-read-now'), open=$('#rk-open-erp'), fallback=$('#rk-fallback');
   const home=$('#rk-home');
+  const retry=$('#rk-link #rk-relogin');
+  retry.onclick=()=>restartLogin(mode);
   $('#rk-via-browser').onclick=openBrowserTasks;
   home.onclick=()=>bridge.erpCommand({kind:'home'});
   $('#rk-browser').onclick=async()=>{
@@ -90,13 +147,15 @@ function rkGuide(mode='batch') {
     $('#rk-guide-state').classList.toggle('rk-error',failed);
     $('#rk-link > .hint').hidden=failed;
   }
-  async function launch() {
+  async function launch(force=false) {
     open.disabled=true;
+    retry.disabled=true;
     start.disabled=true;
     home.disabled=true;
     showFailure(false);
     rkPairStatus('正在打开 ERP 登录页，请稍候…');
-    const result=await showERPWindow();
+    const result=await showERPWindow(force);
+    retry.disabled=false;
     if (!result?.ok) {
       if (!open.isConnected) return;
       rkPairStatus(result?.message || '无法打开登录页，请重试。');
@@ -110,9 +169,9 @@ function rkGuide(mode='batch') {
     open.disabled=false;
     start.disabled=false;
     home.disabled=false;
-    rkPairStatus('ERP 窗口已打开，请在任务表加载后继续。');
+    rkPairStatus(force ? '已打开全新登录窗口，请登录并搜索个人任务。' : 'ERP 窗口已打开，请在任务表加载后继续。');
   }
-  open.onclick=launch;
+  open.onclick=()=>launch(false);
   start.onclick=()=>{
     if (start.disabled || rk.pairing!==mode || rk.job) return;
     closeModal();
@@ -130,8 +189,8 @@ function rkGuide(mode='batch') {
     rk.pairing=mode;
     start.disabled=false;
     home.disabled=false;
-    rkPairStatus('请确认 ERP 已显示「所有任务」列表。');
-  } else launch();
+    rkPairStatus(rk.loginStatus || '请确认 ERP 已显示「所有任务」列表。');
+  } else launch(fresh);
 }
 
 // 先校验完整的六个分组，再一次性切换视图。失败时保留原有任务及连接。
@@ -159,7 +218,8 @@ function browserTaskSnapshot(data) {
 function openBrowserTasks() {
   if(rk.job)return;
   openModal('浏览器读取', `<div id="rk-browser-guide" class="task-guide">
-    <p class="rk-lead">在常用浏览器登录锐酷，使用书签读取六类个人任务。登录信息留在浏览器里。</p>
+    <p class="rk-lead">在常用浏览器中登录锐酷。若页面已搁置较久，请先退出旧账号并重新登录，再打开个人任务表。</p>
+    <button type="button" class="btn secondary" id="rk-browser-login">${icon('open')}打开锐酷登录页</button>
     <div class="rk-guide-row"><b>1</b><div>打开书签说明<small>将紫色按钮拖到 Chrome 或 Edge 的书签栏。首次使用时添加一次即可。</small></div></div>
     <div class="rk-guide-row"><b>2</b><div>在锐酷「所有任务」点击书签<small>选「仅查看自己」并搜索，等表格显示后使用书签。全部读完后，点「保存明文 JSON」。</small></div></div>
     <div class="rk-guide-row"><b>3</b><div>选择下载的任务文件<small>导入会断开已有连接并替换当前任务视图，不会写入月度统计。文件含工作信息，请妥善保管。</small></div></div>
@@ -171,6 +231,10 @@ function openBrowserTasks() {
     </div>
   </div>`,null);
   const input=$('#rk-browser-json'), button=$('#rk-load-json');
+  $('#rk-browser-login').onclick=async()=>{
+    try { if(await bridge.openUrl('https://shopifymgr.doub8.com/login')) return; } catch {}
+    rkPairStatus('请在常用浏览器中打开锐酷登录页。');
+  };
   $('#rk-guide-open').onclick=()=>bridge.erpCommand({kind:'browser-guide'});
   button.onclick=()=>input.click();
   input.onchange=async()=>{

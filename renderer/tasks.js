@@ -179,14 +179,15 @@ function rkPairStatus(s){
  const line=$('#rk-guide-state');
  if(line)line.textContent=s;
 }
-function rkFinishLink(){
+function rkFinishLink(notify=true){
  clearInterval(rk.pulse);rk.pulse=null;
  clearTimeout(rk.timeout);clearTimeout(rk.delay);
- if(!rk.port&&rk.pairing&&bridge.erpCommand)bridge.erpCommand({kind:'stop'});
+ if(notify && !rk.port && (rk.pairing||rk.action==='expired') && bridge.erpCommand)bridge.erpCommand({kind:'stop'});
  if(rk.port){
-  try{rk.port.postMessage({kind:'stop'});rk.port.close()}catch{}
+  try{if(notify)rk.port.postMessage({kind:'stop'});rk.port.close()}catch{}
  }
  rk.port=null;rk.job=null;rk.connected=false;rk.pairing=null;rk.pairCode='';rk.popup=null;
+ rk.retryMode=null;rk.loginStatus='';
 }
 function rkDisconnect(message='已断开连接'){
  rkFinishLink();rk.notice=message;rk.action='reconnect';
@@ -295,6 +296,7 @@ function rkPress(key){
  rk.active=key;
  resetTaskSearch();
  if(rk.connected){rkStart(key);return}
+ if(rk.action==='expired'){rkPaint();return}
  if(rk.action==='snapshot'){rkPaint();return}
  if(!rk.remote&&taskSource==='未读取'){rkPaint();rkGuide(key);return}
  if(rk.pairing)rk.pairing=key;
@@ -327,7 +329,8 @@ function rkControls(){
 }
 function rkHint(){
  if(rk.job)return '<span class="rk-busy" id="rk-progress">'+esc(rkProgress())+'</span><button id="rk-stop">停止</button>';
- if(rk.pairing&&bridge.openERP)return '<span>在 ERP 中选择「仅查看自己」并搜索，完成后开始拉取。</span><button id="rk-connect">继续读取'+icon('right')+'</button>';
+ if(rk.action==='expired')return '<span class="rk-caution">'+esc(rk.notice)+'</span><button id="rk-relogin">重新登录'+icon('right')+'</button>';
+ if(rk.pairing&&bridge.openERP)return '<span>'+esc(rk.loginStatus||'在 ERP 中选择「仅查看自己」并搜索，完成后开始拉取。')+'</span><button id="rk-connect">继续读取'+icon('right')+'</button>';
  if(rk.pairing)return '<span>等待 ERP 连接 · '+(rk.pairing==='batch'?'拉取六项':'拉取「'+rk.pairing+'」')+'</span><button id="rk-connect">查看连接码'+icon('right')+'</button>';
  if(rk.action==='connect'){
   const source=rk.remote?'上次读取':'本地';
@@ -360,6 +363,14 @@ function rkBind(){
    if(rk.connected)rkStart('batch');
    else rkGuide(rk.pairing||'batch');
  };
+ const relogin=tasksHost.querySelector('#rk-relogin');
+ if(relogin)relogin.onclick=()=>restartLogin(rk.retryMode||'batch');
+ if(bridge.openERP && (rk.connected||rk.pairing) && !rk.job){
+  const btn=document.createElement('button');
+  btn.type='button'; btn.textContent='重新登录'; btn.className='rk-connection';
+  btn.onclick=()=>restartLogin(rk.pairing||'batch');
+  tasksHost.querySelector('.task-source p').append(btn);
+ }
  if($('#rk-connect'))$('#rk-connect').onclick=()=>rk.connected?rkStart(rk.active):rkGuide(rk.pairing||rk.active);
  if($('#rk-stop'))$('#rk-stop').onclick=cancelRead;
  if($('#rk-disconnect'))$('#rk-disconnect').onclick=()=>rkDisconnect('已断开，当前页面仍保留已读取的任务。');
