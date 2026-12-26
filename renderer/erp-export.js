@@ -22,7 +22,7 @@ function exportRuiku(collect) {
     alert('页面上已有导出面板，请先完成或关闭本次导出。');
     return;
   }
-  if (!confirm('请确认已选择「仅查看自己」并搜索。\n\n黑洞助理将切换六个状态并翻页，读取可见的个人任务和发布人。不会提交任务、读取密码或上传数据。全部读完后，可自行选择保存明文 JSON 文件。继续吗？')) return;
+  if (!confirm('请确认已选择「仅查看自己」并搜索。\n\n黑洞助理将切换六个状态、滚动和翻页，读取可见的个人任务和发布人。不会提交任务、读取密码或上传数据。全部读完后，可自行选择保存明文 JSON 文件。继续吗？')) return;
 
   const states = ['待提交','待审核','审核失败','审核通过','已作废','全部'];
   const blocks = [];
@@ -89,7 +89,7 @@ function exportRuiku(collect) {
         const label = (blocks.length+1) + '/6 · ' + status;
         notice.textContent = label + ' · 读取中，请勿切换任务页。';
         const result = await collect(status, p => {
-          if (!aborted()) notice.textContent = label + ' · 第 ' + p.pages + ' 页 · 已读 ' + p.rows + ' 条';
+          if (!aborted()) notice.textContent = label + (p.scroll ? ' · 滚动加载 ' + p.rows + ' / ' + p.total + ' 条' : ' · 第 ' + p.pages + ' 页 · 已读 ' + p.rows + ' 条');
         }, aborted);
         if (aborted()) return;
         if (onLogin()) throw Error(loginHint);

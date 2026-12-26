@@ -30,7 +30,8 @@ const html = `<!doctype html><meta charset="UTF-8"><div class="layui-layer-conte
 </script>`;
 async function main(){
   const events=[], messages=[];
-  let win, answer, visits=0, posts=0, onStart, onFinish;
+  let win, answer, visits=0, posts=0, onStart, onFinish, release;
+  const homes=[];
   const ipcMain=new EventEmitter();
   ipcMain.handle=(key,fn)=>{ipcMain[key]=fn;};
   ipcMain.removeHandler=key=>{delete ipcMain[key];};
@@ -38,7 +39,10 @@ async function main(){
   const erp=registerERP({
     BrowserWindow: function(options){return win=new BrowserWindow({...options,frame:false});},
     ipcMain, fromAssistant:()=>true, getMainWindow:()=>({webContents:sender,isDestroyed:()=>false}),
-    dialog:{showMessageBox:async (_parent,opts)=>{messages.push(opts.detail); return {response:0};}},
+    dialog:{showMessageBox:async (_parent,opts)=>{
+      messages.push(opts.detail);
+      return {response:opts.buttons[1]==='新窗口打开后台' ? 1 : 0};
+    }},
     session:{fromPartition(name,options){
       const isolated=session.fromPartition(name,options);
       // protocol.handle 的内存响应不会自动触发 webRequest，在测试分区补发元数据。
@@ -53,7 +57,14 @@ async function main(){
           onFinish({...meta,statusCode:200});
           return new Response(answer,{status:200,headers:{'Content-Type':'application/json'}});
         }
-        if(url.pathname==='/index')visits++;
+        if(url.pathname==='/index'){
+          visits++;
+          homes.push([request.method,url.pathname+url.search]);
+          if(url.search) {
+            onStart({id:101, url:request.url, method:'GET', resourceType:'mainFrame'},({cancel})=>assert.ok(!cancel));
+            return new Promise(resolve=>{release=()=>resolve(new Response('late'));});
+          }
+        }
         return new Response(url.pathname==='/index'?'<title>Home</title>':html,
           {headers:{'Content-Type':'text/html;charset=utf-8'}});
       });
@@ -90,7 +101,30 @@ async function main(){
     await until(()=>visits===1 && events.some(e=>e.state==='site'),4000);
     assert.equal(posts,4);
     assert.equal(visits,1);
-    console.log('PASS 内置登录 HTTP 200 验证失败、未知业务码、响应解析失败、卡住提示、成功后恢复跳转、诊断脱敏');
+    // 模拟站点主动跳转、旧页阻止卸载，首个后台请求一直挂起。
+    assert.equal((await ipcMain['erp-open']({},true)).ok,true);
+    const old=win, partition=old.webContents.session;
+    await submit('{"code":0}');
+    await old.webContents.executeJavaScript(`
+      localStorage.setItem('qa', 'kept');
+      window.onbeforeunload=e=>{e.preventDefault();e.returnValue='';};
+      location.href='/index?never-copy'; void 0;`,true);
+    await until(()=>visits===2);
+    ipcMain.emit('erp-command',{}, {kind:'home'});
+    await until(()=>messages.length===2 && win!==old && win.webContents.getURL().endsWith('/index'),12500);
+    release();
+    assert.match(messages[1],/主文档已请求.*等待服务器响应/);
+    assert.ok(old.isDestroyed());
+    assert.equal(win.webContents.session,partition);
+    assert.equal(await win.webContents.executeJavaScript("localStorage.getItem('qa')"),'kept');
+    assert.equal(await win.webContents.executeJavaScript('!!(window.require || window.api)'),false);
+    assert.equal(BrowserWindow.getAllWindows().length,1);
+    assert.deepEqual(homes.slice(1),[['GET','/index?never-copy'],['GET','/index']]);
+    assert.equal(posts,5);
+    assert.match(erp.diagnostic(),/新窗口已打开站内页面/);
+    assert.ok(!JSON.stringify({events,messages}).includes('never-copy'));
+    assert.ok(!events.some(e=>e.kind==='bye'));
+    console.log('PASS 内置登录状态、诊断脱敏、自动跳转、卡住后由用户确认换窗、原分区保留且不重放表单');
   } finally { erp.dispose(); }
 }
 app.whenReady().then(main).then(()=>app.exit(0),err=>{console.error(err);app.exit(1);});

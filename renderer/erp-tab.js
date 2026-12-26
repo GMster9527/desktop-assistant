@@ -85,7 +85,7 @@ async function connectRuikuTab(collect, port) {
       if (onLogin()) throw Error('请重新登录');
       const value=await collect(status,p=>{
         if (cancelled()) return;
-        info(status+' · 第 '+p.pages+' 页，已读 '+p.rows+' 条');
+        info(status+(p.scroll?' · 滚动加载 '+p.rows+' / '+p.total+' 条':' · 第 '+p.pages+' 页，已读 '+p.rows+' 条'));
         post('event',{...base,kind:'progress',p}).catch(()=>{});
       },cancelled);
       if (onLogin()) throw Error('请重新登录');
@@ -112,7 +112,8 @@ async function connectRuikuTab(collect, port) {
 
   try {
     info('正在连接本机的黑洞助理…');
-    const invite=await post('pair',{version:2});
+    // 保持 v2 配对，已安装 0.4.6 也能使用新书签。reader 标记支持滚动加载。
+    const invite=await post('pair',{version:2,reader:3});
     if (done) return;
     if (!/^[a-f0-9]{64}$/.test(invite.token) || !/^\d{6}$/.test(invite.code)) throw Error();
     token=invite.token;

@@ -96,6 +96,68 @@ function bootstrap(mode, start=1, total=105) {
  };
  paint(start);
 }
+// 没有分页栏。内层容器触底后追加行，同源 iframe 中的文档触底后整批替换。
+async function scrollTable(mode) {
+ const framed=mode==='replace';
+ let doc=document;
+ if(framed) {
+   const f=document.createElement('iframe');
+   const ready=new Promise(done=>f.onload=()=>done());
+   f.src='/tasks';
+   document.body.replaceChildren(f);
+   await ready;
+   doc=f.contentDocument;
+ }
+ const tabs=doc.querySelector('.layui-tab-title').children, rows=doc.querySelector('tbody');
+ tabs[0].className='';
+ tabs[4].className='layui-this';
+ tabs[4].textContent='已作废(105)';
+ doc.querySelector('.pagination').remove();
+ doc.addEventListener('click',()=>window.written=true,true);
+ const box=framed?doc.scrollingElement:doc.createElement('div');
+ if(!framed) {
+   const table=rows.closest('table');
+   box.className='fixed-table-body';
+   box.style.cssText='height:220px;overflow:auto';
+   table.before(box);
+   box.append(table);
+ }
+ const sample=rows.rows[0].cloneNode(true);
+ sample.cells[7].textContent='已作废';
+ rows.replaceChildren();
+ function show(from,to) {
+   if(framed) rows.replaceChildren();
+   for(let n=from;n<=to;n++) {
+     const row=sample.cloneNode(true);
+     row.cells[1].textContent='s'+n+' 任务流程';
+     rows.append(row);
+   }
+ }
+ // 模拟上次停在列表中段，再次读取时须先回到顶部。
+ let last=framed?99:50, loading=false;
+ show(framed?50:1,last);
+ if(framed) box.scrollTop=200;
+ (framed?doc.defaultView:box).addEventListener('scroll',()=>{
+   if(loading || last===105) return;
+   if(framed && box.scrollTop===0) {
+     last=50;
+     show(1,last);
+     return;
+   }
+   if(box.scrollTop+box.clientHeight<box.scrollHeight-1) return;
+   loading=true;
+   if(mode==='cancel') return document.body.setAttribute('data-cancel','1');
+   if(mode==='team') return doc.querySelector('#team').classList.add('layui-form-radioed');
+   if(mode==='repeat') return show(1,50);
+   setTimeout(()=>{
+     const first=framed?last:last+1; // 替换时保留上一批最后一条。
+     last=Math.min(105,first+49);
+     show(first,last);
+     if(framed) box.scrollTop=40;
+     loading=false;
+   },framed?100:1100);
+ });
+}
 app.whenReady().then(async()=>{
  protocol.handle('erp-test',request=>new Response(new URL(request.url).pathname==='/login'?'<!doctype html><body></body>':html,
   {headers:{'content-type':'text/html;charset=utf-8'}}));
@@ -112,6 +174,21 @@ app.whenReady().then(async()=>{
   return result;
  };
  const fixture=(...args)=>'('+bootstrap+')(...'+JSON.stringify(args)+')';
+ const scroll=mode=>check('已作废','await ('+scrollTable+')('+JSON.stringify(mode)+')','','/home');
+ for(const mode of ['append','replace']) {
+   const r=await scroll(mode);
+   assert.equal(r.out.complete,true,mode+' '+r.out.warning);
+   assert.deepEqual(r.out.rows.map(row=>row[0]),Array.from({length:105},(_,i)=>'s'+(i+1)));
+   assert.deepEqual(r.logs.map(({pages,rows})=>({pages,rows})),[
+     {pages:1,rows:50},{pages:2,rows:mode==='append'?100:99},{pages:3,rows:105}
+   ]);
+ }
+ const repeated=await scroll('repeat');
+ assert.equal(await run('body.rows.length'),100);
+ assert.deepEqual(repeated.logs.map(v=>v.rows),[50]);
+ assert(!repeated.out.complete && repeated.out.rows.length===50 && repeated.out.warning.includes('105'));
+ assert.equal((await scroll('cancel')).error,'读取已取消。');
+ assert.match((await scroll('team')).error,/仅查看自己/);
  const full=await check('全部',fixture('outside',1,726));
  assert.equal(full.out.complete,true,full.out.warning);
  assert.deepEqual(full.out.counts,{'待提交':8,'待审核':12,'审核失败':0,'审核通过':601,'已作废':105,'全部':726});

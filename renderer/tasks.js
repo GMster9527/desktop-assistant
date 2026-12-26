@@ -227,7 +227,7 @@ function rkNext(){
    }
    rkPaint();return;
  }
- job.status=job.queue.shift();job.id=++rk.seq;job.stage=job.total-job.queue.length;job.pages=0;job.fetched=0;
+ job.status=job.queue.shift();job.id=++rk.seq;job.stage=job.total-job.queue.length;job.pages=0;job.fetched=0;job.scrollTotal=0;
  const {id,status}=job;
  rkArmTimeout(id);rkPaint();
  try{rk.port.postMessage({kind:'read',id,status})}catch{rkDisconnect('连接中断，请重新连接。')}
@@ -250,6 +250,7 @@ function rkTakeMessage(data){
  }
  if(data.kind==='progress'){
    job.pages=Math.max(0,parseInt(data.p?.pages)||0);job.fetched=Math.max(0,parseInt(data.p?.rows)||0);
+   job.scrollTotal=data.p?.scroll===true && Number.isSafeInteger(data.p.total) && data.p.total>=job.fetched ? data.p.total : 0;
    rkArmTimeout(job.id);
    const line=$('#rk-progress');if(line)line.textContent=rkProgress();
    return;
@@ -291,7 +292,9 @@ function rkProgress(){
  const j=rk.job;
  if(!j)return '';
  if(j.cancelling)return '正在停止拉取…';
- return (j.total>1?j.stage+' / '+j.total+' · ':'')+'正在拉取「'+j.status+'」'+(j.pages?' · 第 '+j.pages+' 页，已读 '+j.fetched+' 项':'…');
+ const label=(j.total>1?j.stage+' / '+j.total+' · ':'')+'正在拉取「'+j.status+'」';
+ if(j.scrollTotal)return label+' · 滚动加载 '+j.fetched+' / '+j.scrollTotal+' 条';
+ return label+(j.pages?' · 第 '+j.pages+' 页，已读 '+j.fetched+' 条':'…');
 }
 
 function rkPress(key){

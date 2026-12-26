@@ -83,11 +83,11 @@ function responseType(headers) {
 // 超时由主进程独立处理。网页卡死时 executeJavaScript 可能始终不返回，
 // 不允许用其回调安排超时，也不允许上一轮的迟到结果触发跳转。
 function watchLogin({ contents, valid, atLogin, report, recover, stalled }) {
-  let serial = 0, request, deadline, poll, since;
+  let serial = 0, request, deadline, poll, since, navigation;
   function stop() {
     clearTimeout(deadline);
     clearTimeout(poll);
-    request = since = undefined;
+    request = since = navigation = undefined;
     ++serial;
   }
   const active = id => id === serial && valid();
@@ -109,13 +109,35 @@ function watchLogin({ contents, valid, atLogin, report, recover, stalled }) {
       if (active(current)) report('登录请求已等待 15 秒，尚未收到锐酷响应。请检查网络。');
     }, 15000);
   }
-  function navigating() {
+  function navigating(retrying = false) {
     stop();
     const current = serial;
     since = Date.now();
+    navigation = { stage: '已发起跳转，尚未观察到后台主文档请求。', retrying };
     deadline = setTimeout(() => {
-      if (active(current)) report('后台页面加载超过 10 秒，尚未确认进入后台。请检查网络或返回助理。');
+      if (!active(current)) return;
+      navigation.timeout = true;
+      report(navigationStatus());
+      offerRecovery();
     }, 10000);
+  }
+  // 选择等待后，可从「进入后台」再打开提示。新窗口不循环重试。
+  function offerRecovery() {
+    if (!navigation?.timeout || navigation.retrying || !valid() || !onPage()) return false;
+    const current = serial;
+    stalled(navigationStatus(), () => active(current) && onPage(), true);
+    return true;
+  }
+  function navigationStatus() {
+    const prefix = navigation.retrying ? '新窗口 · ' : '';
+    const timeout = navigation.timeout ? '后台页面加载超过 10 秒。' : '';
+    const hint = navigation.timeout && navigation.retrying ? '可返回助理使用浏览器直连。' : '';
+    return prefix + timeout + navigation.stage + hint;
+  }
+  function progress(stage) {
+    if (!navigation || !valid()) return;
+    navigation.stage = stage;
+    report(navigationStatus());
   }
   function completed(status, id, headers) {
     if (!matches(id)) return;
@@ -182,7 +204,7 @@ function watchLogin({ contents, valid, atLogin, report, recover, stalled }) {
     };
     poll = setTimeout(check, 220);
   }
-  return { stop, arm, begin, matches, completed, navigating, elapsed };
+  return { stop, arm, begin, matches, completed, navigating, progress, offerRecovery, elapsed };
 }
 
 module.exports = { watchLogin, describe, probe };

@@ -106,7 +106,7 @@ function rkGuide(mode='batch', fresh=false) {
   openModal('从锐酷 ERP 读取',`<div class="task-guide" id="rk-link">
     <p class="rk-lead">在锐酷窗口中登录。如长时间未操作或登录失败，点「重新登录」开启全新会话。</p>
     <div class="rk-guide-row"><b>1</b><div>进入「设计 → 所有任务」<small>选择「仅查看自己」并点击搜索，等表格加载完成。请保留 ERP 窗口。</small></div></div>
-    <div class="rk-guide-row"><b>2</b><div>回到这里，点击「${label}」<small>助理会切换任务状态和页码。读取期间请勿操作任务表。不会提交、退回或修改任何任务。</small></div></div>
+    <div class="rk-guide-row"><b>2</b><div>回到这里，点击「${label}」<small>助理会自动切换任务状态、滚动和翻页。读取期间请勿操作任务表。不会提交、退回或修改任何任务。</small></div></div>
     <div id="rk-guide-state" role="status">正在打开 ERP 登录页…</div>
     <div id="rk-fallback" hidden>
       <p class="hint">可改用「直连浏览器」，从已登录的锐酷任务页读取六项。</p>
@@ -285,10 +285,10 @@ function openDirectTasks() {
     <div class="direct-state" role="status">
       <span id="direct-state">正在准备本机连接…</span><b id="direct-code"></b>
     </div>
-    <div class="rk-guide-row"><b>1</b><div>添加「黑洞助理 · 直连 0.4.5」<small>已有 0.4.5 书签可直接使用。首次使用或仍用 0.4.4 时，请将新按钮拖到 Chrome 或 Edge 书签栏。</small>
+    <div class="rk-guide-row"><b>1</b><div>添加「黑洞助理 · 直连 0.4.7」<small>滚动加载需要新书签。请把新版按钮拖到 Chrome 或 Edge 书签栏，替换原直连书签。</small>
       <button type="button" id="direct-guide" class="btn secondary">${icon('open')}打开直连书签页</button></div></div>
     <div class="rk-guide-row"><b>2</b><div>在已登录的锐酷任务页点直连书签<small>进入「设计 → 所有任务」，选择「仅查看自己」并搜索。看到表格后再点书签。请核对网站后决定是否允许访问本机网络。</small></div></div>
-    <div class="rk-guide-row"><b>3</b><div>核对两边显示的连接码<small>号码一致再确认。保留任务页，之后可在助理里直接刷新六项。</small></div></div>
+    <div class="rk-guide-row"><b>3</b><div>核对两边显示的连接码<small>号码一致再确认。请保留任务页，读取时让助理自动滚动和翻页。</small></div></div>
     <div class="detail-controls">
       <button type="button" id="direct-login" class="btn secondary">浏览器登录锐酷</button>
       <button type="button" id="direct-start" class="btn primary" disabled>确认并拉取六项</button>

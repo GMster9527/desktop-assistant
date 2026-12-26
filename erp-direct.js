@@ -150,7 +150,7 @@ function directLink(emit, { port = PORT, pairMs = 180000, idleMs = 100000 } = {}
     if (pairing) {
       if (s.token) return reply(res,409);
       // 直连书签自带完整分页脚本。提示替换旧书签，同时保留配对窗口。
-      if (body.version === 1) {
+      if (body.version === 1 || (body.version === 2 && body.reader !== 3)) {
         notify(s,{kind:'outdated'});
         return reply(res,409);
       }
@@ -193,7 +193,12 @@ function directLink(emit, { port = PORT, pairMs = 180000, idleMs = 100000 } = {}
     const msg = {id,status,kind};
     if (kind === 'progress') {
       if (!integer(body.p?.pages) || !integer(body.p?.rows)) return reply(res,400);
-      if (!s.cancelling) notify(s,{...msg,p:{pages:body.p.pages,rows:body.p.rows}});
+      const p={pages:body.p.pages,rows:body.p.rows};
+      if (body.p.scroll === true && integer(body.p.total) && body.p.total >= p.rows) {
+        p.scroll=true;
+        p.total=body.p.total;
+      }
+      if (!s.cancelling) notify(s,{...msg,p});
       return reply(res,200);
     }
     if (!['result','cancelled','failed','expired'].includes(kind)) return reply(res,400);

@@ -103,6 +103,7 @@ async function collectRuiku(status, progress, aborted) {
         for (const tr of body.rows) {
           if (tr===h || tr.closest('thead,tfoot') || !visible(tr) || tr.closest('table')!==body) continue;
           if (tr.cells.length===1 && /无记录|暂无|无匹配|没有找到|没有记录|无数据|没有数据|no (?:matching|data|records)/i.test(text(tr))) { empty=true; continue; }
+          if (tr.cells.length===1 && /^(?:正在加载|加载中|加载更多|没有更多|暂无更多|已加载全部|已到底|loading)[数据记录任务条了.。…!！ ]*$/i.test(text(tr))) continue;
           if (tr.cells.length!==h.cells.length) {malformed++;continue;}
           const row=columns.map(c=>visible(tr.cells[c.i])?text(tr.cells[c.i]):'');
           row[id]=row[id].replace(/[\ue000-\uf8ff]/g,'').replace(/任务流程\s*$/,'').trim();
@@ -202,6 +203,7 @@ async function collectRuiku(status, progress, aborted) {
     node.click();
   }
   const wait = ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const loading=doc=>listed(doc,'.layui-layer-loading,.layui-table-init,.fixed-table-loading.open,.el-loading-mask,.ant-spin-spinning,[aria-busy=true]').length;
   async function settled(doc,previous,changingTab,move='',collected=0) {
     const deadline=Date.now()+13000;
     const expected=move==='home' ? 1 : move && previous.page ? previous.page+(move==='back'?-1:1) : 0;
@@ -210,7 +212,7 @@ async function collectRuiku(status, progress, aborted) {
       const c=control(doc);
       if (c.on) selectedOnce=true;
       if (!c.on && (selectedOnce || !changingTab)) fail('任务状态已切换，已停止读取。');
-      const busy=listed(doc,'.layui-layer-loading,.layui-table-init,.fixed-table-loading.open,.el-loading-mask,.ant-spin-spinning,[aria-busy=true]').length;
+      const busy=loading(doc);
       const t=c.on && !busy ? table(doc) : null;
       const zero=c.counts[status]===0;
       // 切换到「全部」时第一页可能和上个状态相同。必须确认表格重新绘制，
@@ -239,6 +241,75 @@ async function collectRuiku(status, progress, aborted) {
     if (move) fail('无法确认「'+status+'」'+(expected?'第 '+expected+' 页':'上一页')+'已加载。请检查页码、重复数据或加载状态。');
     fail('无法确认「'+status+'」的新表格已加载，请检查页签、加载情况与分页。');
   }
+  // 仅在当前个人任务表的祖先中找滚动容器。支持表内滚动、文档滚动
+  // 和随内容增高的同源 iframe。其他列表、工具栏和表格里的按钮均不操作。
+  function scrollers(body) {
+    const result=[];
+    for (let el=body;el;) {
+      const owner=el.ownerDocument, view=owner.defaultView;
+      if (!view || owner.location.origin!==origin) break;
+      if (el.clientHeight>0 && el.scrollHeight>el.clientHeight+1 &&
+          (el===owner.scrollingElement || /^(auto|scroll|overlay)$/.test(view.getComputedStyle(el).overflowY))) {
+        result.push(el);
+      }
+      el=el.parentElement || (owner!==document && view.frameElement);
+    }
+    return result;
+  }
+  function moveTo(el,top) {
+    el.scrollTo({top,behavior:'instant'});
+  }
+  const bottom=el=>el.scrollHeight-el.clientHeight;
+  const keyOf=value=>value.normalize('NFKC').toLowerCase();
+  function scrollingState(doc,total) {
+    const c=control(doc);
+    if (!c.on) fail('任务状态已切换，已停止滚动。');
+    if (c.counts[status]!==total) fail('滚动时页签数量发生变化，请重新搜索后重试。');
+    return c;
+  }
+
+  async function scrollBatch(previous,seen,total) {
+    const doc=previous.body.ownerDocument;
+    const targets=scrollers(previous.body);
+    if (!targets.length) return null;
+    const until=Date.now()+9000;
+    let index=0, moved=0, since=0, last='';
+    while (Date.now()<until) {
+      const c=scrollingState(doc,total);
+      if (loading(doc)) { since=0; await wait(180); continue; }
+      const t=table(doc);
+      if (!t) { since=0; await wait(180); continue; }
+      if (t.names.join('|')!==previous.names.join('|')) fail('滚动时表头发生变化，已停止读取。');
+      // 表格可能追加、整批替换，或在两批边界重复一行。只认新的需求编号，
+      // 不能用滚动条位置、加载图标消失或已有行的进度变化来判定成功。
+      if (t.rows.some(row=>!seen.has(keyOf(row[t.id])))) {
+        if (!since || last!==t.signature) { since=Date.now();last=t.signature; }
+        if (Date.now()-since>=360 && !t.malformed) {
+          return {...t,counts:c.counts,bar:{},page:1};
+        }
+      } else {
+        since=0;
+        const el=targets[index];
+        if (el && (!moved || Date.now()-moved>=2300)) {
+          index++;
+          if (!el.isConnected || !scrollers(t.body).includes(el)) continue;
+          // 整批替换时滚动高度可能不变。先离开底部，再触底产生原生滚动事件。
+          if (el.scrollTop>=bottom(el)-1) {
+            moveTo(el,Math.max(0,bottom(el)-Math.max(120,el.clientHeight*0.8)));
+            await wait(120);
+            scrollingState(doc,total);
+            if (loading(doc) || !el.isConnected) continue;
+          }
+          moveTo(el,bottom(el));
+          moved=Date.now();
+        }
+      }
+      await wait(180);
+    }
+    scrollingState(doc,total);
+    return null;
+  }
+
   // 主窗口就绪后，任务 iframe 和 Bootstrap 表头还可能异步加载。
   // 等待期间不切页不刷新，每次都重新核对可见列表和个人范围。
   const deadline=Date.now()+3600;
@@ -272,6 +343,22 @@ async function collectRuiku(status, progress, aborted) {
     click(home || back);
     current=await settled(doc,current,false,home?'home':'back');
   }
+  const canScroll=t=>!t.bar.error && !later(t) && (!t.bar.button || disabled(t.bar.button)) &&
+    t.rows.length<t.counts[status] && !t.malformed;
+  let scrolling=canScroll(current);
+  if (scrolling) {
+    // 上次可能停在中段或底部。先回顶，让会替换旧行的列表重新显示首批。
+    const parents=scrollers(current.body).filter(el=>el.scrollTop>1);
+    if (parents.length) {
+      scrollingState(doc,current.counts[status]);
+      for (const el of parents) moveTo(el,0);
+      await wait(180);
+      const total=current.counts[status];
+      current=await settled(doc,null,false);
+      scrollingState(doc,total);
+      scrolling=canScroll(current);
+    }
+  }
   const schema = current.names.join('|');
   const names=current.names.slice(), counts=current.counts, total=counts[status];
   const rows=[], seen=new Set(), issues=new Set(), id=current.id;
@@ -284,12 +371,12 @@ async function collectRuiku(status, progress, aborted) {
     if (current.malformed) issues.add('有表格行无法识别，已跳过。');
     const before=rows.length;
     for (const row of current.rows) {
-      const key=row[id].normalize('NFKC').toLowerCase();
+      const key=keyOf(row[id]);
       if (seen.has(key)) continue;
       seen.add(key);
       rows.push(names.length>row.length?[...row,status]:row);
     }
-    progress?.({pages,rows:rows.length});
+    progress?.(scrolling ? {pages,rows:rows.length,scroll:true,total} : {pages,rows:rows.length});
     guard();
     if (rows.length===total || (!rows.length&&current.empty)) break;
     if (rows.length===before) {issues.add('分页重复或为空，已停止。');break;}
@@ -298,11 +385,17 @@ async function collectRuiku(status, progress, aborted) {
     if (bar.error) {issues.add(bar.error);break;}
     if (later(current) && pages===1) break;
     if (bar.end && bar.end===total) {issues.add('已到末页，去重后条数不足，请重新搜索后重试。');break;}
+    if (pages>=300 || rows.length>=20000) {issues.add('本次读取已达上限。');break;}
+    if (scrolling) {
+      const next=await scrollBatch(current,seen,total);
+      if (next) { current=next; continue; }
+      issues.add('未找到新增的需求编号，请确认 ERP 任务表滚到底部能继续加载。');
+      break;
+    }
     if (!bar.button || disabled(bar.button)) {
       if (total!=null) issues.add('第 '+pages+' 页'+(bar.button?'的下一页按钮已禁用':'未找到可用的下一页或页码')+'，请核对任务表分页。');
       break;
     }
-    if (pages>=300 || rows.length>=20000) {issues.add('本次读取已达上限。');break;}
     try {
       if (!control(doc).on) fail('页签已切换，已停止。');
       click(bar.button);

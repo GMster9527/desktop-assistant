@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { setTimeout: pause } = require('node:timers/promises');
 const { registerERP } = require('../erp-window');
 
-function harness(BrowserWindow, session, shell, register = registerERP) {
+function harness(BrowserWindow, session, shell, register = registerERP, dialog) {
   const events = [];
   const sender = {
     mainFrame: {}, isDestroyed: () => false,
@@ -20,7 +20,7 @@ function harness(BrowserWindow, session, shell, register = registerERP) {
   ipcMain.handle = (key, fn) => { ipcMain[key] = fn; };
   ipcMain.removeHandler = key => { delete ipcMain[key]; };
   const bridge = register({
-    BrowserWindow, ipcMain, session, shell,
+    BrowserWindow, ipcMain, session, shell, dialog,
     Menu: process.versions.electron ? null : { buildFromTemplate: items => items }, showPanel() {},
     getMainWindow: () => ({ webContents: sender, isDestroyed: () => false }),
     fromAssistant: e => e.sender === sender && e.senderFrame === sender.mainFrame
@@ -117,14 +117,15 @@ if (process.versions.electron) {
     return mod.exports;
   }
 
-  function simulated(load, shell, register) {
-    let win, partition;
+  function simulated(load, shell, register, dialog) {
+    let win, partition, nextID = 0;
     class Window extends EventEmitter {
       constructor(opts) {
         super();
         win = this;
         this.opts = opts;
         this.webContents = Object.assign(new EventEmitter(), {
+          id: ++nextID,
           setWindowOpenHandler: handler => { this.handler = handler; },
           getURL: () => this.url, isDestroyed: () => this.closed, isLoadingMainFrame: () => false,
           executeJavaScriptInIsolatedWorld: async (id, [{ code }]) => {
@@ -139,6 +140,7 @@ if (process.versions.electron) {
       setMenu(menu) { this.menu = menu; }
       isDestroyed() { return this.closed; }
       isMinimized() { return false; }
+      isVisible() { return !!this.shown; }
       show() { this.shown = true; }
       focus() { this.focused = true; }
       destroy() { this.closed = true; this.emit('closed'); }
@@ -154,13 +156,14 @@ if (process.versions.electron) {
           closeAllConnections: async () => { current.disconnected = true; },
           webRequest: {
             onBeforeRequest: fn => { current.filter = fn; },
+            onResponseStarted: (_,fn) => { current.response = fn; },
             onCompleted: (_,fn) => { current.complete = fn; },
             onErrorOccurred: (_,fn) => { current.error = fn; }
           }
         });
         return partition;
       }
-    }, shell, register);
+    }, shell, register, dialog);
     return { ...h, get window() { return win; }, get session() { return partition; } };
   }
 
@@ -346,6 +349,75 @@ if (process.versions.electron) {
     assert.match(nav.h.bridge.diagnostic(),/后台跳转回登录页/);
     nav.h.cmd({kind:'stop'});
     assert.match(nav.h.bridge.diagnostic(),/窗口已关闭/);
+  });
+
+  test('后台主文档超时仅由用户选择换窗，拒绝过期提示和旧页面事件', async t => {
+    const home = 'https://shopifymgr.doub8.com/index', login = 'https://shopifymgr.doub8.com/login';
+    async function stalled() {
+      let answer;
+      const prompts = [];
+      const h = simulated(undefined, undefined, undefined, {
+        showMessageBox: (_parent, options) => {
+          prompts.push(options);
+          return new Promise(resolve => { answer = response => resolve({response}); });
+        }
+      });
+      t.after(h.bridge.dispose);
+      await h.open();
+      const old = h.window, partition = h.session, wc = old.webContents;
+      const request = {id:8, url:home+'?private', method:'GET', resourceType:'mainFrame', webContentsId:wc.id};
+      wc.emit('did-start-navigation',{},request.url,false,true);
+      partition.filter(request, r => assert.equal(r.cancel,false));
+      partition.response({...request,id:9,statusCode:502});
+      assert.match(h.bridge.diagnostic(),/主文档已请求.*等待服务器响应/);
+      partition.response({...request,statusCode:200});
+      assert.match(h.bridge.diagnostic(),/主文档已收到 HTTP 200/);
+      return {h, old, partition, wc, prompts, choose:id=>answer(id)};
+    }
+    const [wait, done, closed, retry, back] = await Promise.all(Array.from({length:5},stalled));
+    await pause(10200);
+    for(const item of [wait, done, closed, retry, back]) {
+      assert.equal(item.prompts.length,1);
+      assert.deepEqual(item.prompts[0].buttons,['继续等待','新窗口打开后台','返回助理']);
+      assert.equal(item.prompts[0].defaultId,0);
+      assert.doesNotMatch(item.prompts[0].detail,/private/);
+    }
+    wait.choose(0);
+    done.wc.emit('did-navigate',{},home,200);
+    done.choose(1);
+    closed.h.cmd({kind:'stop'});
+    closed.choose(1);
+    back.choose(2);
+    retry.choose(1);
+    await pause(20);
+    for(const item of [wait, done, closed, back]) assert.equal(item.old,item.h.window);
+    assert.equal(back.h.events.at(-1).kind,'back');
+    wait.old.menu.find(item=>item.label==='进入后台').click();
+    wait.h.cmd({kind:'home'});
+    assert.equal(wait.prompts.length,2);
+    wait.partition.filter({id:11, url:login, method:'POST', resourceType:'xhr'},()=>{});
+    wait.choose(1);
+    await pause(5);
+    assert.equal(wait.old,wait.h.window);
+    const {h,old,partition,wc} = retry;
+    const next=h.window;
+    assert.ok(old.closed && partition.disconnected && !partition.cleared);
+    assert.equal(h.session,partition);
+    assert.equal(next.opts.webPreferences.session,partition);
+    assert.ok(next.opts.webPreferences.sandbox && next.opts.webPreferences.contextIsolation);
+    assert.equal(next.url,home);
+    next.webContents.emit('did-start-navigation',{},home,false,true);
+    partition.filter({webContentsId:next.webContents.id,resourceType:'mainFrame',method:'GET',url:login,id:10},()=>{});
+    assert.match(h.bridge.diagnostic(),/重定向到登录页/);
+    next.url=login;
+    next.webContents.emit('did-navigate',{},login,200);
+    assert.match(h.bridge.diagnostic(),/后台跳转回登录页/);
+    wc.emit('did-navigate',{},home,401);
+    partition.complete({webContentsId:wc.id,url:login,method:'POST',statusCode:403});
+    assert.deepEqual(h.events.at(-1),{kind:'page',state:'login'});
+    assert.ok(!h.events.some(e=>e.kind==='bye'));
+    h.cmd({kind:'stop'});
+    assert.ok(partition.cleared);
   });
 
   test('主动重新登录关闭旧会话，拒绝外部请求和前一个窗口的迟到事件', async t => {
