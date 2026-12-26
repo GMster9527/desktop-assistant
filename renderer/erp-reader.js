@@ -3,7 +3,7 @@ async function collectRuiku(status, progress, aborted) {
   'use strict';
   const origin = 'https://shopifymgr.doub8.com';
   const states = ['待提交','待审核','审核失败','审核通过','已作废','全部'];
-  const fields = ['需求编号','需求优先级','需求类型等级','进展状态','需求名称','任务类型','需求明细数','需求发布人','需求发布时间','需求开始时间','预计完成日期','交稿截止时间','当前任务数','总任务数','任务已提交','剩余未提交数','审核状态','提交状态','需求状态'];
+  const fields = ['需求编号','需求优先级','需求类型等级','进展状态','需求名称','任务类型','需求明细数','需求发布人','需求发布时间','需求开始时间','预计完成日期','交稿截止时间','当前任务数','总任务数','任务已提交','剩余未提交数','审核状态','提交状态','需求状态','运营','运营人员','数量','项目'];
   const fail = msg => { throw new Error(msg); };
   if (location.origin !== origin || !states.includes(status)) fail('请在锐酷 ERP 的所有任务页选择有效状态。');
   const visible = el => {
@@ -43,6 +43,8 @@ async function collectRuiku(status, progress, aborted) {
       if (/登录失败/.test(msg)) throw denied;
       if (/(?:登录(?:状态)?|会话)(?:已|已经)?(?:超时|过期|失效)|请(?:您)?重新登录/.test(msg)) throw expired;
     }
+    // 公司入口也可能在任务页或同源子框架直接显示登录表单。只检查控件可见性。
+    if (listed(doc,'input[type=password]').length) throw expired;
     if (sources) sources.push(...tabs(doc).map(()=>doc));
     for (const f of listed(doc,'iframe')) {
       let d;

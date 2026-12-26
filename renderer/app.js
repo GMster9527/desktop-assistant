@@ -86,6 +86,7 @@ function openModal(title, bodyHtml, onSubmit, submitText = '保存') {
 }
 
 function closeModal() {
+  if (modal.querySelector("#direct-box")) stopWaitingDirect();
   if (modal.contains(notice)) {
     document.body.append(notice);
     notice.hidden = true;

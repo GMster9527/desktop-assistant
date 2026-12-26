@@ -19,3 +19,6 @@ data/
 !.env.example
 baidu-translate.bin
 baidu-translate.bin.*
+
+# 仅供安装包使用的本机 ERP 入口
+/erp-entry.json

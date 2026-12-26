@@ -7,11 +7,23 @@ const { randomUUID } = require('node:crypto');
 const { centeredBounds, centerWindow } = require('./window-placement');
 
 const ORIGIN = 'https://shopifymgr.doub8.com';
-const LOGIN = ORIGIN + '/login';
+const DEFAULT_ENTRY = '/login';
+const ENTRY = readEntry();
+const LOGIN = ORIGIN + ENTRY;
 const HOME = ORIGIN + '/index';
 const STATUSES = ['待提交', '待审核', '审核失败', '审核通过', '已作废', '全部'];
 const WORLD = 1001; // 不使用网页主世界或 Electron 的 preload 世界
 const reader = fs.readFileSync(path.join(__dirname, 'renderer', 'erp-reader.js'), 'utf8');
+
+// 私有安装包可在应用根目录提供一个入口路径。配置不能指定域名、参数或后台页。
+function readEntry() {
+  try {
+    const entry = JSON.parse(fs.readFileSync(path.join(__dirname, 'erp-entry.json'), 'utf8'))?.path;
+    if (typeof entry === 'string' && /^\/[A-Za-z0-9_-]{4,40}$/.test(entry) &&
+        entry.toLowerCase() !== '/index') return entry;
+  } catch { /* 未配置或格式错误时使用通用登录页，不记录配置内容。 */ }
+  return DEFAULT_ENTRY;
+}
 
 function allowed(raw) {
   try {
@@ -21,14 +33,19 @@ function allowed(raw) {
 }
 
 function atLogin(raw) {
-  return allowed(raw) && /^\/login\/?$/.test(new URL(raw).pathname);
+  if (!allowed(raw)) return false;
+  // 公司入口和通用登录页可能互相跳转，登录表单也可能仍提交到 /login。
+  const pathname = new URL(raw).pathname.replace(/\/$/, '');
+  return pathname === ENTRY || pathname === DEFAULT_ENTRY;
 }
 
-// 这份本地说明只包含公开的操作步骤和只读书签，不传递用户信息。
+// 仅更新临时说明页的登录链接，书签代码不包含公司入口。
 function makeGuide() {
   const asset = name => fs.readFileSync(path.join(__dirname, 'renderer', name), 'utf8');
   const bookmark = 'javascript:' + encodeURIComponent('(' + asset('erp-export.js') + ')(' + reader + ')');
-  return asset('erp-help.html').replace('%%ACTION%%', () => bookmark);
+  return asset('erp-help.html')
+    .replace(`href="${ORIGIN}${DEFAULT_ENTRY}"`, `href="${LOGIN}"`)
+    .replace('%%ACTION%%', () => bookmark);
 }
 
 // 只显示可核对的错误代码，不把网址参数、登录信息或异常堆栈传回面板。
@@ -430,4 +447,4 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
   };
 }
 
-module.exports = { registerERP };
+module.exports = { registerERP, loginURL: LOGIN };

@@ -201,3 +201,16 @@
  #tasks .erp-start { gap:6px; padding:5px; }
  #tasks .erp-start .satellite { display:none; }
 }
+
+/* 直连只显示在桌面版，窄屏允许按钮换行。 */
+#modal:has(#direct-box){width:min(94vw,526px)}
+#direct-box .direct-state{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;border-radius:12px;background:var(--soft);color:var(--accent);padding:13px 15px;font-size:13px;font-weight:550}
+#direct-code{font:650 23px/1.15 "Segoe UI",sans-serif;letter-spacing:3px;font-variant-numeric:tabular-nums}
+#direct-box .rk-guide-row{line-height:1.6;margin-top:16px}
+#direct-box .rk-guide-row small{font-size:13px;line-height:1.6}
+#direct-box .detail-controls{margin-top:19px;flex-wrap:wrap;justify-content:flex-end}
+#direct-start:disabled{opacity:.52;cursor:default}
+#tasks .task-controls{flex-wrap:wrap;gap:7px}
+#tasks .task-controls .btn{padding-inline:12px}
+#tasks .task-source p{display:flex;align-items:center;flex-wrap:wrap;row-gap:4px}
+#tasks .task-source button[title^="查看版本"]{color:var(--accent);margin-left:3px}

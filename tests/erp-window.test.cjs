@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { setTimeout: pause } = require('node:timers/promises');
 const { registerERP } = require('../erp-window');
 
-function harness(BrowserWindow, session, shell) {
+function harness(BrowserWindow, session, shell, register = registerERP) {
   const events = [];
   const sender = {
     mainFrame: {}, isDestroyed: () => false,
@@ -19,8 +19,9 @@ function harness(BrowserWindow, session, shell) {
   const ipcMain = new EventEmitter();
   ipcMain.handle = (key, fn) => { ipcMain[key] = fn; };
   ipcMain.removeHandler = key => { delete ipcMain[key]; };
-  const bridge = registerERP({
+  const bridge = register({
     BrowserWindow, ipcMain, session, shell,
+    Menu: process.versions.electron ? null : { buildFromTemplate: items => items }, showPanel() {},
     getMainWindow: () => ({ webContents: sender, isDestroyed: () => false }),
     fromAssistant: e => e.sender === sender && e.senderFrame === sender.mainFrame
   });
@@ -100,7 +101,23 @@ if (process.versions.electron) {
 } else {
   const test = require('node:test');
 
-  function simulated(load, shell) {
+  // 用内存中的虚构配置单独加载模块，不在应用目录创建或覆盖入口文件。
+  function configured(json) {
+    const fs = require('node:fs'), path = require('node:path');
+    const filename = require.resolve('../erp-window');
+    const root = path.dirname(filename);
+    const local = require('node:module').createRequire(filename);
+    const load = require('node:vm').compileFunction(fs.readFileSync(filename,'utf8'),
+      ['module', 'require', '__dirname'], { filename });
+    const fakeFS = { ...fs, readFileSync(file, ...args) {
+      return file === path.join(root, 'erp-entry.json') ? json : fs.readFileSync(file, ...args);
+    }};
+    const mod = {};
+    load(mod, name => name === 'node:fs' ? fakeFS : local(name), root);
+    return mod.exports;
+  }
+
+  function simulated(load, shell, register) {
     let win, partition;
     class Window extends EventEmitter {
       constructor(opts) {
@@ -119,6 +136,7 @@ if (process.versions.electron) {
         this.calls = [];
       }
       loadURL(url) { this.url = url; return load?.(this); }
+      setMenu(menu) { this.menu = menu; }
       isDestroyed() { return this.closed; }
       isMinimized() { return false; }
       show() { this.shown = true; }
@@ -142,9 +160,91 @@ if (process.versions.electron) {
         });
         return partition;
       }
-    }, shell);
+    }, shell, register);
     return { ...h, get window() { return win; }, get session() { return partition; } };
   }
+
+  test('可选入口只接受同源单段路径，拒绝后台、跨域、查询参数与格式错误的配置', () => {
+    const origin = 'https://shopifymgr.doub8.com';
+    for (const path of ['/login', '/Ab_1', '/example-123', '/' + 'a'.repeat(40)]) {
+      assert.equal(configured(JSON.stringify({path})).loginURL, origin + path);
+    }
+    for (const path of [null, 5, ['/DEMO'], '/index', '/INDEX', '/abc', '/' + 'a'.repeat(41),
+      '//example.org', 'https://example.org/entry', '/demo/', '/dept/path', '/demo?x=1',
+      '/demo#hash', '/demo%2Fpath', '/demo"', '/demo\n']) {
+      assert.equal(configured(JSON.stringify({path})).loginURL, origin + '/login');
+    }
+    assert.equal(configured('{').loginURL, origin + '/login');
+  });
+
+  test('公司入口与 /login 互跳、提交、重新登录及后台返回时状态正确', async t => {
+    const origin = 'https://shopifymgr.doub8.com';
+    const entry = origin + '/EXAMPLE', standard = origin + '/login', home = origin + '/index';
+    const custom = configured('{"path":"/EXAMPLE"}');
+    let external, guide;
+    const h = simulated(undefined, {
+      openExternal: async url => { external = url; },
+      openPath: async file => { guide = require('node:fs').readFileSync(file, 'utf8'); return ''; }
+    }, custom.registerERP);
+    t.after(h.bridge.dispose);
+    assert.deepEqual(await h.open(), {ok:true});
+    const w = h.window;
+    assert.equal(w.url, entry);
+    assert.equal(h.bridge.diagnostic(), '登录页已打开');
+    w.menu.find(item => item.label === '在浏览器登录').click();
+    assert.equal(external, entry);
+    h.cmd({kind:'browser-guide'});
+    assert.ok(guide.includes(`href="${entry}"`) && !guide.includes(`href="${standard}"`));
+    assert.ok(guide.includes(`href="${home}"`));
+    assert.ok(!decodeURIComponent(guide.match(/href="javascript:([^"]+)"/)[1]).includes('/EXAMPLE'));
+    for (const [url, post] of [[standard + '/?next=test', entry], [entry + '/#test', standard]]) {
+      h.session.complete({url:post, method:'POST', statusCode:401, resourceType:'xhr'});
+      assert.deepEqual(h.events.shift(), {kind:'login-status', status:401});
+      w.webContents.emit('did-start-navigation', {}, url, false, true);
+      w.url = url;
+      w.webContents.emit('did-navigate', {}, url, 200);
+      assert.deepEqual(h.events.shift(), {kind:'page', state:'login'});
+      h.cmd({kind:'read', status:'全部', id:1});
+      assert.match(h.events.shift().message, /请登录/);
+      assert.equal(w.calls.length, 0);
+    }
+    h.cmd({kind:'home'});
+    assert.equal(w.url, home);
+    w.webContents.emit('did-navigate', {}, home, 200);
+    w.webContents.emit('did-navigate', {}, entry, 200);
+    assert.deepEqual(h.events, [{kind:'page', state:'site'}, {kind:'expired', reason:'redirect'}]);
+    assert.ok(!h.bridge.diagnostic().includes('EXAMPLE'));
+    await h.open(undefined, true);
+    assert.ok(w.closed);
+    assert.equal(h.window.url, entry);
+  });
+
+  test('书签和同源任务子框架在非标准入口遇到可见密码框即停止，不读取输入内容', async () => {
+    const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+    const script = name => '(' + fs.readFileSync(path.join(__dirname, '../renderer', name), 'utf8') + ')';
+    const location = { origin:'https://shopifymgr.doub8.com', pathname:'/EXAMPLE' };
+    const getComputedStyle = () => ({ visibility:'visible', opacity:'1' });
+    const visible = { isConnected:true, getClientRects:()=>[{}], closest:()=>null };
+    const input = { ...visible, get value() { assert.fail('不应读取输入内容'); } };
+    const window = { getComputedStyle };
+    window.top = window;
+    const login = input.ownerDocument = {
+      body:{}, defaultView:window, location,
+      querySelectorAll: selector => selector === 'input[type=password]' ? [input] : []
+    };
+    const alerts = [];
+    const bookmark = vm.runInNewContext(script('erp-export.js'),
+      { window, document:login, location, getComputedStyle, alert:msg => alerts.push(msg) });
+    bookmark(() => assert.fail('不应开始读取'));
+    assert.match(alerts[0], /请重新登录/);
+    const frame = { ...visible, contentDocument:login };
+    const document = frame.ownerDocument = {
+      defaultView:window, location:{ ...location, pathname:'/index' },
+      querySelectorAll: selector => selector === 'iframe' ? [frame] : []
+    };
+    const collect = vm.runInNewContext(script('erp-reader.js'), { document, location:document.location });
+    await assert.rejects(collect('全部'), /请重新登录/);
+  });
 
   test('限定本地窗口、独立分区、禁止越域导航、弹窗、权限和下载', async t => {
     const h = simulated();

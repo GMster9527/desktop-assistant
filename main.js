@@ -2,7 +2,8 @@
 const { app, BrowserWindow, ipcMain, clipboard, shell, screen, Menu, Tray, nativeImage, globalShortcut, safeStorage, session, dialog } = require('electron');
 const { createUninstall } = require('./uninstall');
 const path = require('path');
-const { registerERP } = require('./erp-window');
+const { registerERP, loginURL } = require('./erp-window');
+const { registerDirect } = require('./erp-direct');
 const { centeredBounds, centerWindow, cancelCentering } = require('./window-placement');
 const { version } = require('./package.json');
 const { pathToFileURL } = require('node:url');
@@ -117,7 +118,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
   });
 
 
-  let erp;
+  let erp, direct;
   function createWindow() {
     const wa = screen.getPrimaryDisplay().workArea;
     ballPos = fitBall([wa.x + wa.width - BALL - 24, wa.y + wa.height - BALL - 44]);
@@ -153,7 +154,10 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     });
     mainWindow.webContents.on('will-navigate', event => event.preventDefault());
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    mainWindow.webContents.on('render-process-gone', () => stopTranslation());
+    mainWindow.webContents.on('render-process-gone', () => { stopTranslation(); direct?.reset(); });
+    mainWindow.webContents.on('did-start-navigation', (_e, _url, inplace, main) => {
+      if (main && !inplace) direct?.reset();
+    });
     mainWindow.on('hide', () => stopTranslation());
     mainWindow.on('restore', () => {
       if (mode === 'panel' && !hiddenToTray) centerPanel();
@@ -347,6 +351,8 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     tray.on('right-click', () => tray.popUpContextMenu(buildContextMenu()));
   }
 
+  ipcMain.on('show-diagnostics', e => { if (fromAssistant(e)) showDiagnostics(); });
+
   // —— 剪贴板 / 打开网址 / 窗口控制 ——
   ipcMain.handle('copy-text', (e, text) => { if (!fromAssistant(e)) return false; clipboard.writeText(String(text ?? '')); return true; });
 
@@ -447,6 +453,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
 
   app.whenReady().then(() => {
     erp = registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, showPanel, fromAssistant, getMainWindow: () => mainWindow });
+    direct = registerDirect({ipcMain, shell, getMainWindow:()=>mainWindow, fromAssistant, loginURL});
     preferences = createBaiduSettings({ safeStorage, directory: app.getPath('userData') });
     openAtLogin = app.getLoginItemSettings().openAtLogin;
     createWindow();
@@ -462,7 +469,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     });
   });
 
-  app.on('before-quit', () => { quitting = true; erp?.dispose(); });
+  app.on('before-quit', () => { quitting = true; direct?.dispose(); erp?.dispose(); });
   app.on('will-quit', () => { stopTranslation(); globalShortcut.unregisterAll(); });
 
   app.on('window-all-closed', () => {

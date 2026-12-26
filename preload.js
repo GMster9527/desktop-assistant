@@ -2,6 +2,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  openDirect: () => ipcRenderer.invoke('direct-open'),
+  directHelp: action => ipcRenderer.invoke('direct-help',action),
+  directCommand: ({session,kind,id,status}) => ipcRenderer.send('direct-command',{session,kind,id,status}),
+  onDirect: cb => ipcRenderer.on('direct-event', (_event,data) => cb(data)),
+  showDiagnostics: () => ipcRenderer.send('show-diagnostics'),
   openERP: (fresh = false) => ipcRenderer.invoke('erp-open', fresh === true),
   erpCommand: ({ kind, id, status }) => ipcRenderer.send('erp-command', { kind, id, status }),
   onERP: cb => ipcRenderer.on('erp-event', (_event, data) => cb(data)),

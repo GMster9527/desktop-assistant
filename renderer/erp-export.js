@@ -6,7 +6,13 @@ function exportRuiku(collect) {
     alert('请在锐酷 ERP 的「设计 → 所有任务」页面使用此书签。');
     return;
   }
-  const onLogin = () => /^\/login(?:\/|$)/i.test(location.pathname);
+  // 书签不保存公司入口。遇到可见密码框就停止，不读取任何输入内容。
+  const onLogin = () => /^\/login(?:\/|$)/i.test(location.pathname) ||
+    Array.from(document.querySelectorAll?.('input[type=password]') || []).some(input => {
+      if (!input.getClientRects().length || input.closest('[hidden],[aria-hidden="true"]')) return false;
+      const style = getComputedStyle(input);
+      return style.visibility === 'visible' && style.opacity !== '0';
+    });
   const loginHint = '未导出。请重新登录锐酷 ERP，在「设计 → 所有任务」选择「仅查看自己」并搜索后重新导出。';
   if (onLogin()) {
     alert(loginHint);

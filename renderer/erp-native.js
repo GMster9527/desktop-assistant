@@ -53,6 +53,7 @@ function sessionExpired(reason) {
 
 bridge.onERP(data => {
   if (!data || typeof data.kind !== 'string') return;
+  if (rk.direct || $('#direct-box')) return;
   if (data.kind === 'expired') return sessionExpired(data.reason);
   if (data.kind === 'restart') return restartLogin(rk.retryMode || rk.job?.mode || rk.pairing || 'batch');
   if (data.kind === 'back') {
@@ -78,9 +79,9 @@ bridge.onERP(data => {
     rk.loginStatus='';
     if ($('#rk-link')) {
       const info = {
-        login: '仍在登录页。请核对锐酷提示，或使用「浏览器读取」。',
+        login: '仍在登录页。请核对锐酷提示，或使用「直连浏览器」。',
         site: '已离开登录页。请进入「所有任务」，选择「仅查看自己」并搜索。',
-        failed: '后台未能加载，请查看锐酷提示或使用「浏览器读取」。'
+        failed: '后台未能加载，请查看锐酷提示或使用「直连浏览器」。'
       };
       rkPairStatus(info[data.state] || '');
     }
@@ -107,7 +108,7 @@ function rkGuide(mode='batch', fresh=false) {
     <div class="rk-guide-row"><b>2</b><div>回到这里，点击「${label}」<small>助理会切换任务状态和页码。读取期间请勿操作任务表。不会提交、退回或修改任何任务。</small></div></div>
     <div id="rk-guide-state" role="status">正在打开 ERP 登录页…</div>
     <div id="rk-fallback" hidden>
-      <p class="hint">可在浏览器中打开锐酷，导出或复制带表头的任务后导入。浏览器登录状态不会同步到助理。</p>
+      <p class="hint">可改用「直连浏览器」，从已登录的锐酷任务页读取六项。</p>
       <div class="detail-controls">
         <button type="button" class="btn secondary" id="rk-browser">${icon('open')}浏览器打开</button>
         <button type="button" class="btn secondary" id="rk-file">${icon('upload')}导入表格</button>
@@ -120,7 +121,7 @@ function rkGuide(mode='batch', fresh=false) {
     </div>
     <p class="hint">重新登录会关闭助理中的旧 ERP 窗口，浏览器中的登录不受影响。已登录但没有跳转时可点「进入后台」。</p>
     <div class="detail-controls">
-      <button type="button" class="btn secondary" id="rk-via-browser">${icon('open')}浏览器读取</button>
+      <button type="button" class="btn secondary" id="rk-via-browser">${icon('open')}直连浏览器</button>
       <button type="button" class="btn secondary" id="rk-relogin">重新登录</button>
     </div>
   </div>`, null);
@@ -128,11 +129,11 @@ function rkGuide(mode='batch', fresh=false) {
   const home=$('#rk-home');
   const retry=$('#rk-link #rk-relogin');
   retry.onclick=()=>restartLogin(mode);
-  $('#rk-via-browser').onclick=openBrowserTasks;
+  $('#rk-via-browser').onclick=openDirectTasks;
   home.onclick=()=>bridge.erpCommand({kind:'home'});
   $('#rk-browser').onclick=async()=>{
     try {
-      if(await bridge.openUrl('https://shopifymgr.doub8.com/login')) return;
+      if(await bridge.directHelp('login')) return;
     } catch {}
     toast('请在浏览器中打开 shopifymgr.doub8.com');
   };
@@ -148,6 +149,7 @@ function rkGuide(mode='batch', fresh=false) {
     $('#rk-link > .hint').hidden=failed;
   }
   async function launch(force=false) {
+    $('#rk-via-browser').disabled=true;
     open.disabled=true;
     retry.disabled=true;
     start.disabled=true;
@@ -155,6 +157,11 @@ function rkGuide(mode='batch', fresh=false) {
     showFailure(false);
     rkPairStatus('正在打开 ERP 登录页，请稍候…');
     const result=await showERPWindow(force);
+    if (!open.isConnected) {
+      if (result?.ok && !rk.direct && !waitingDirect) rk.pairing=mode;
+      return;
+    }
+    $('#rk-via-browser').disabled=false;
     retry.disabled=false;
     if (!result?.ok) {
       if (!open.isConnected) return;
@@ -217,10 +224,10 @@ function browserTaskSnapshot(data) {
 
 function openBrowserTasks() {
   if(rk.job)return;
-  openModal('浏览器读取', `<div id="rk-browser-guide" class="task-guide">
+  openModal('导入旧版 JSON', `<div id="rk-browser-guide" class="task-guide">
     <p class="rk-lead">在常用浏览器中登录锐酷。若页面已搁置较久，请先退出旧账号并重新登录，再打开个人任务表。</p>
     <button type="button" class="btn secondary" id="rk-browser-login">${icon('open')}打开锐酷登录页</button>
-    <div class="rk-guide-row"><b>1</b><div>打开书签说明<small>将紫色按钮拖到 Chrome 或 Edge 的书签栏。首次使用时添加一次即可。</small></div></div>
+    <div class="rk-guide-row"><b>1</b><div>打开书签说明<small>将「黑洞助理 · 读取六项」拖到 Chrome 或 Edge 的书签栏。若要直接拉取，请回到需求任务点「直连浏览器」。</small></div></div>
     <div class="rk-guide-row"><b>2</b><div>在锐酷「所有任务」点击书签<small>选「仅查看自己」并搜索，等表格显示后使用书签。全部读完后，点「保存明文 JSON」。</small></div></div>
     <div class="rk-guide-row"><b>3</b><div>选择下载的任务文件<small>导入会断开已有连接并替换当前任务视图，不会写入月度统计。文件含工作信息，请妥善保管。</small></div></div>
     <div id="rk-guide-state" role="status"></div>
@@ -232,7 +239,7 @@ function openBrowserTasks() {
   </div>`,null);
   const input=$('#rk-browser-json'), button=$('#rk-load-json');
   $('#rk-browser-login').onclick=async()=>{
-    try { if(await bridge.openUrl('https://shopifymgr.doub8.com/login')) return; } catch {}
+    try { if(await bridge.directHelp('login')) return; } catch {}
     rkPairStatus('请在常用浏览器中打开锐酷登录页。');
   };
   $('#rk-guide-open').onclick=()=>bridge.erpCommand({kind:'browser-guide'});
@@ -256,4 +263,119 @@ function openBrowserTasks() {
       if (button.isConnected) rkPairStatus('文件不完整或格式不符。请使用读取六项书签导出的 JSON，原任务已保留。');
     } finally { button.disabled=false; }
   };
+}
+
+// 浏览器直连只在用户打开配对框时启用。连接有效期与浏览器页面一致。
+let waitingDirect = null;
+function stopWaitingDirect() {
+  if (!waitingDirect) return;
+  if (waitingDirect.session) bridge.directCommand({session:waitingDirect.session,kind:'stop'});
+  waitingDirect=null;
+}
+
+function openDirectTasks() {
+  if (rk.job || rk.connected || !bridge.openDirect) return;
+  if (rk.pairing || rk.action==='expired') rkFinishLink();
+  else if (openingERP) bridge.erpCommand({kind:'stop'});
+  rk.action='';rk.notice='';rkPaint();
+  openModal('直连浏览器',`<div id="direct-box" class="task-guide">
+    <div class="direct-state" role="status">
+      <span id="direct-state">正在准备本机连接…</span><b id="direct-code"></b>
+    </div>
+    <div class="rk-guide-row"><b>1</b><div>首次使用，添加「黑洞助理 · 直连」<small>打开说明页，将同名按钮拖到 Chrome 或 Edge 的书签栏。已添加可跳过。</small>
+      <button type="button" id="direct-guide" class="btn secondary">${icon('open')}打开直连书签页</button></div></div>
+    <div class="rk-guide-row"><b>2</b><div>在已登录的锐酷任务页点直连书签<small>进入「设计 → 所有任务」，选择「仅查看自己」并搜索。看到表格后再点书签。请核对网站后决定是否允许访问本机网络。</small></div></div>
+    <div class="rk-guide-row"><b>3</b><div>核对两边显示的连接码<small>号码一致再确认。保留任务页，之后可在助理里直接刷新六项。</small></div></div>
+    <div class="detail-controls">
+      <button type="button" id="direct-login" class="btn secondary">浏览器登录锐酷</button>
+      <button type="button" id="direct-start" class="btn primary" disabled>确认并拉取六项</button>
+    </div>
+  </div>`,null);
+  const box=$('#direct-box'), state=$('#direct-state'), start=$('#direct-start');
+  const pending=waitingDirect={box,state,start};
+  const error=message=>{
+    if (waitingDirect!==pending) return;
+    state.textContent=message;
+    $('#direct-code').textContent='';
+    start.disabled=false; start.textContent='重新连接'; start.onclick=openDirectTasks;
+    stopWaitingDirect();
+  };
+  pending.error=error;
+  const help=async action=>{
+    if (!await bridge.directHelp(action).catch(()=>false))
+      toast('无法打开页面，请检查系统默认浏览器。');
+  };
+  $('#direct-guide').onclick=()=>help('guide');
+  $('#direct-login').onclick=()=>help('login');
+  start.onclick=()=>{
+    if (pending!==waitingDirect || !pending.paired || !pending.session) return;
+    const session=pending.session;
+    waitingDirect=null;
+    closeModal();
+    rk.direct=session;
+    rk.port={postMessage:data=>bridge.directCommand({...data,session}),close(){}};
+    rk.connected=true;
+    rk.port.postMessage({kind:'approve'});
+    // Never mix another browser session's rows into the current task view.
+    rk.sets.clear();rk.totals={};rk.failures={};rk.times={};
+    rkStart('batch');
+  };
+  bridge.openDirect().then(result=>{
+    if (pending!==waitingDirect) {
+      if (result?.ok) bridge.directCommand({kind:'stop',session:result.session});
+      return;
+    }
+    if (!result?.ok) return error(result?.reason==='busy'?'本机连接端口正忙，请先退出其他助理窗口再试。':'本机连接未开启，请检查电脑的网络权限。');
+    pending.session=result.session;
+    state.textContent='等待书签连接 · 请在 3 分钟内点击直连书签';
+  }).catch(()=>error('无法开启直连。请退出旧版，安装最新版本后重试。'));
+}
+
+bridge.onDirect?.(data=>{
+  const pending=waitingDirect;
+  if (pending && data.session===pending.session) {
+    if (data.kind==='lost') {
+      pending.error(data.reason==='timeout'?'等待超时。请重新连接，然后点击直连书签。':'浏览器已断开，请确认锐酷任务页仍然打开。');
+    } else if (data.kind==='pair' && /^\d{6}$/.test(data.code)) {
+      pending.paired=true;
+      pending.state.textContent='请核对锐酷网页右下角的连接码';
+      pending.box.querySelector('#direct-code').textContent=data.code;
+      pending.start.disabled=false;
+    }
+    return;
+  }
+  if (!rk.direct || data.session!==rk.direct) return;
+  if (data.kind==='lost') {
+    rkFinishLink(false);
+    rk.notice=data.reason==='expired'?'锐酷登录已过期。请在浏览器重新登录后再直连。':'浏览器已断开。保留已读取的明细，重新连接后可刷新。';
+    rk.action='reconnect';
+    rkPaint();
+    return;
+  }
+  rkTakeMessage(data);
+});
+
+// Publish a refresh as one snapshot. A cancelled, incomplete or expired refresh
+// cannot replace some categories with new rows while leaving stale counts.
+function takeDirectBlock(job,data) {
+  const status=job.status;
+  job.id=0;
+  try {
+    if (data.kind!=='result') throw Error(data.message||'读取中断，请重试。');
+    job.pendingBlocks.push({status,value:data.value});
+    if (job.queue.length) {
+      rk.delay=setTimeout(rkNext,180);
+      return;
+    }
+    let next;
+    try { next=browserTaskSnapshot({format:'blackhole-ruiku-v1',blocks:job.pendingBlocks}); }
+    catch { throw Error('拉取期间任务数量变化或明细不完整。请重新搜索后再试。'); }
+    Object.assign(rk,next,{job:null,active:'全部',failures:{},action:'ok',
+      notice:'六项已更新 · 共 '+next.totals['全部']+' 条 · '+rkClock()});
+  } catch(e) {
+    rk.job=null;
+    rk.notice='「'+status+'」'+e.message;
+    rk.action='direct-retry';
+  }
+  rkPaint();
 }

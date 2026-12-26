@@ -186,7 +186,7 @@ function rkFinishLink(notify=true){
  if(rk.port){
   try{if(notify)rk.port.postMessage({kind:'stop'});rk.port.close()}catch{}
  }
- rk.port=null;rk.job=null;rk.connected=false;rk.pairing=null;rk.pairCode='';rk.popup=null;
+ rk.port=null;rk.job=null;rk.connected=false;rk.direct=null;rk.pairing=null;rk.pairCode='';rk.popup=null;
  rk.retryMode=null;rk.loginStatus='';
 }
 function rkDisconnect(message='已断开连接'){
@@ -202,6 +202,7 @@ function rkStart(mode){
  if(mode!=='batch')rk.active=mode;
  const queue=mode==='batch'?rkKeys.slice():[mode];
  rk.job={queue,total:queue.length,completed:0,bad:[],mode};
+ if(rk.direct && mode==='batch')rk.job.pendingBlocks=[];
  rk.notice='';rk.action='';rk.showHint=false;resetTaskSearch();
  rkNext();
 }
@@ -254,6 +255,7 @@ function rkTakeMessage(data){
  }
  if(!['failed','result'].includes(data.kind))return;
  clearTimeout(rk.timeout);
+ if(job.pendingBlocks)return takeDirectBlock(job,data);
  const status=job.status;job.id=0;
  try{
    // 未登录或未选择个人任务时，只提示一次，避免连续六次访问错误页面。
@@ -298,24 +300,27 @@ function rkPress(key){
  if(rk.connected){rkStart(key);return}
  if(rk.action==='expired'){rkPaint();return}
  if(rk.action==='snapshot'){rkPaint();return}
- if(!rk.remote&&taskSource==='未读取'){rkPaint();rkGuide(key);return}
+ if(!rk.remote&&taskSource==='未读取'){rkPaint();if(bridge.openDirect&&!rk.pairing)openDirectTasks();else rkGuide(key);return}
  if(rk.pairing)rk.pairing=key;
  rk.showHint=true;rk.action='connect';rk.notice='';rkPaint();
 }
 function rkLabel(){
+ if(rk.direct)return '浏览器直连 · 仅查看自己';
  if(rk.remote)return rk.action==='snapshot'?'浏览器快照 · 仅查看自己':'锐酷 ERP · 仅查看自己';
  if(taskSource==='未读取')return '个人任务 · 等待读取';
  if(latestSaved)return '本机副本 · '+esc(storedTaskDate);
  return esc(taskSource)+'预览 · 共 '+taskRows.length+' 条';
 }
 function rkControls(){
- const linkLabel=rk.action==='snapshot'?'本次导入':rk.connected?(bridge.openERP&&!rk.sets.size?'ERP 已打开':'已连接'):rk.pairing?'等待确认':'未连接';
+ const offerDirect=bridge.openDirect&&!rk.connected&&!rk.job;
+ const linkLabel=rk.action==='snapshot'?'本次导入':rk.connected?(!rk.direct&&bridge.openERP&&!rk.sets.size?'ERP 已打开':'已连接'):rk.pairing?'等待确认':'未连接';
  const sub=rk.connected||rk.pairing?'<button type="button" id="rk-disconnect" class="rk-connection" title="断开与 ERP 的连接">'+linkLabel+' · 断开</button>':'<span class="unlinked">'+linkLabel+'</span>';
  const localAction=rk.remote?!rk.sets.get(rk.active)?.rows.length:taskSource==='未读取'||taskSource==='已保存';
  return `<div class="task-top">
    <div class="task-source"><span class="satellite">${orbitGlyph('webdata')}</span><div><b>锐酷 ERP · 设计需求</b><p>${rkLabel()}${sub}</p></div></div>
-   <div class="task-controls">${bridge.openERP&&!rk.job&&!rk.connected?'<button type="button" class="btn secondary" id="task-browser">'+icon('open')+'浏览器读取</button>':''}${bridge.openERP&&rk.connected?'<button class="btn secondary" id="rk-return" title="切换到锐酷 ERP 窗口">'+icon('open')+'查看 ERP</button>':''}<button type="button" id="task-import"  class="btn secondary" ${rk.job?'disabled':''}>${icon(localAction?'upload':'sliders')}${localAction?'导入表格':rk.remote?'核对此类':'核对并导入统计'}</button>
-   <button type="button" id="task-fetch" class="btn primary">${icon(rk.job?'close':'download')}${rk.job?'停止拉取':rk.connected?'拉取六项':rk.pairing?(bridge.openERP?'继续读取':'查看连接码'):'从 ERP 读取'}</button></div>
+   <div class="task-controls">${bridge.openERP&&!rk.job&&!rk.connected?'<button type="button" class="btn secondary" id="task-browser" title="导入旧版书签生成的任务文件">导入 JSON</button>':''}${bridge.openERP&&rk.connected&&!rk.direct?'<button class="btn secondary" id="rk-return" title="切换到锐酷 ERP 窗口">'+icon('open')+'查看 ERP</button>':''}<button type="button" id="task-import" class="btn secondary" ${rk.job?'disabled':''}>${icon(localAction?'upload':'sliders')}${localAction?'导入表格':rk.remote?'核对此类':'核对并导入统计'}</button>
+   <button type="button" id="task-fetch" class="btn ${offerDirect?'secondary':'primary'}">${offerDirect?'':icon(rk.job?'close':'download')}${rk.job?'停止拉取':rk.connected?'拉取六项':rk.pairing?(bridge.openERP?'继续读取':'查看连接码'):offerDirect?'内置登录':'从 ERP 读取'}</button>
+   ${offerDirect?'<button type="button" class="btn primary" id="task-direct">'+icon('open')+'直连浏览器</button>':''}</div>
   </div>
   <div class="erp-summary" role="group" aria-label="点击状态拉取对应任务" aria-busy="${!!rk.job}">${rkKeys.map((k,i)=>{
    const v=rkCount(k),selected=rk.active===k,ongoing=rk.job?.status===k;
@@ -339,7 +344,7 @@ function rkHint(){
  if(rk.action==='snapshot')return '<span class="rk-success">'+esc(rk.notice)+'</span>';
  if(rk.notice)return '<span class="'+(rk.action==='ok'?'rk-success':'rk-caution')+'">'+esc(rk.notice)+'</span>'+(rk.action!=='ok'?'<button id="rk-connect">'+(rk.connected?'重试':'重新连接')+icon('right')+'</button>':'');
  if(rk.remote&&rk.connected)return '<span>点击状态可重新拉取，任务明细仅在本页暂存。</span>';
- if(taskSource==='未读取')return '<span>点选上方状态可单独拉取，点击「从 ERP 读取」可拉取六项。</span>';
+ if(taskSource==='未读取')return bridge.openDirect?'<span>浏览器已登录锐酷？点击「直连浏览器」即可读取个人任务。</span>':'<span>点选上方状态可单独拉取，点击「从 ERP 读取」可拉取六项。</span>';
  return '<span>按表格中的审核状态分类。缺少状态的任务仅显示在「全部」。</span>';
 }
 function rkImport(){
@@ -357,6 +362,14 @@ function rkImport(){
  }else prepare();
 }
 function rkBind(){
+ if($('#task-direct'))$('#task-direct').onclick=openDirectTasks;
+ if(bridge.showDiagnostics){
+  const diag=document.createElement('button');
+  diag.type='button';diag.className='rk-connection';diag.textContent='诊断';
+  diag.title='查看版本、窗口和登录状态';
+  diag.onclick=()=>bridge.showDiagnostics();
+  tasksHost.querySelector('.task-source p').append(diag);
+ }
  tasksHost.querySelectorAll('[data-rk-status]').forEach(b=>b.onclick=()=>rkPress(b.dataset.rkStatus));
  $('#task-fetch').onclick=()=>{
    if(rk.job){cancelRead();return}
@@ -365,13 +378,13 @@ function rkBind(){
  };
  const relogin=tasksHost.querySelector('#rk-relogin');
  if(relogin)relogin.onclick=()=>restartLogin(rk.retryMode||'batch');
- if(bridge.openERP && (rk.connected||rk.pairing) && !rk.job){
+ if(!rk.direct && bridge.openERP && (rk.connected||rk.pairing) && !rk.job){
   const btn=document.createElement('button');
   btn.type='button'; btn.textContent='重新登录'; btn.className='rk-connection';
   btn.onclick=()=>restartLogin(rk.pairing||'batch');
   tasksHost.querySelector('.task-source p').append(btn);
  }
- if($('#rk-connect'))$('#rk-connect').onclick=()=>rk.connected?rkStart(rk.active):rkGuide(rk.pairing||rk.active);
+ if($('#rk-connect'))$('#rk-connect').onclick=()=>rk.connected?rkStart(rk.direct&&rk.action==='direct-retry'?'batch':rk.active):bridge.openDirect&&!rk.pairing?openDirectTasks():rkGuide(rk.pairing||rk.active);
  if($('#rk-stop'))$('#rk-stop').onclick=cancelRead;
  if($('#rk-disconnect'))$('#rk-disconnect').onclick=()=>rkDisconnect('已断开，当前页面仍保留已读取的任务。');
  $('#task-import').onclick=rkImport;
@@ -392,7 +405,7 @@ function rkEmpty(){
  if(taskFilter||taskLevel||taskStage)return '没有匹配的需求。<button id="task-empty-reset">清空筛选</button>';
  const n=rkCount(rk.active);
  if(rk.job?.status===rk.active)return '正在读取「'+rk.active+'」…';
- if(!rk.remote&&taskSource==='未读取')return '<div class="erp-start"><div class="satellite">'+orbitGlyph('webdata')+'</div><strong>查看我的设计任务</strong><span>登录锐酷 ERP，选择「仅查看自己」后读取需求。</span><button id="rk-first" class="btn primary">连接锐酷 ERP</button></div>';
+ if(!rk.remote&&taskSource==='未读取')return '<div class="erp-start"><div class="satellite">'+orbitGlyph('webdata')+'</div><strong>查看我的设计任务</strong><span>登录锐酷 ERP，选择「仅查看自己」后读取需求。</span><button id="rk-first" class="btn primary">'+(bridge.openDirect?'直连浏览器':'连接锐酷 ERP')+'</button></div>';
  if(!rk.remote)return n===0?'本地列表中此状态为 0 项。':'表格中没有对应的审核状态，请查看「全部」。';
  if(rk.failures[rk.active])return '这次未获得完整明细，请重新拉取。';
  if(n===0)return '上次读取「'+rk.active+'」为 0 项。';
@@ -448,7 +461,7 @@ function renderTaskRows(){
     <span class="task-publisher${r.publisher?'':' unavailable'}" title="${esc(publisherLabel(r))}" aria-label="需求发布人 ${esc(publisherLabel(r))}">${esc(publisherLabel(r))}</span>
     <span class="task-due">${erpDisplay(r.due?.split(' ')[0])}</span>
     ${icon('right')}</button>`).join('')||'<div class="no-tasks">'+rkEmpty()+'</div>';
- host.onclick=e=>{if(e.target.closest('#rk-first')){rkGuide(rk.pairing||'batch');return}const row=e.target.closest('[data-open-erp]');if(row)openTaskDetail(list[+row.dataset.openErp]);else if(e.target.id==='task-empty-reset'){resetTaskSearch();renderTaskList()}};
+ host.onclick=e=>{if(e.target.closest('#rk-first')){if(bridge.openDirect)openDirectTasks();else rkGuide(rk.pairing||'batch');return}const row=e.target.closest('[data-open-erp]');if(row)openTaskDetail(list[+row.dataset.openErp]);else if(e.target.id==='task-empty-reset'){resetTaskSearch();renderTaskList()}};
  const pages=$('#task-pages'),pageCount=Math.ceil(all.length/tPageSize);
  pages.innerHTML=pageCount>1?`<button id="tprevious" ${taskPage===0?'disabled':''}>上一页</button>${taskPage+1} / ${pageCount}<button id="tnext" ${taskPage+1===pageCount?'disabled':''}>下一页</button>`:'';
  if(pageCount>1){$('#tprevious').onclick=()=>{taskPage--;renderTaskRows()};$('#tnext').onclick=()=>{taskPage++;renderTaskRows()}}
