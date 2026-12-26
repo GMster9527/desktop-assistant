@@ -30,6 +30,72 @@ draw();
 tab.onclick=e=>{which=[...tab.children].indexOf(e.target); [...tab.children].forEach(el=>el.className=el===e.target?'layui-this':'');page=0;if(!window.ignore)setTimeout(draw,100)};
 next.onclick=e=>{e.preventDefault();page++;setTimeout(draw,100)};
 </script></body></html>`;
+// 本地模拟 Bootstrap Table 的可见结构。先更新分页，再异步替换表格行。
+function bootstrap(mode, start=1, total=105) {
+ const wrap=document.querySelector('.bootstrap-table'), table=body.closest('table');
+ const totals=[8,12,0,601,105,total], last=Math.ceil(total/50);
+ const labels=['待提交','待审核','审核失败','审核通过','已作废','全部'];
+ [...tab.children].forEach((item,i)=>{
+   item.textContent=labels[i]+'('+totals[i]+')';
+   item.className=i===5?'layui-this':'';
+ });
+ wrap.innerHTML='<div class="fixed-table-container"><div class="fixed-table-body"></div></div>';
+ wrap.querySelector('.fixed-table-body').append(table);
+ const footer=document.createElement('div');
+ footer.className='fixed-table-pagination';
+ if(mode==='outside') wrap.after(footer);
+ else if(mode==='container') {
+   wrap.className='';
+   wrap.firstChild.append(footer);
+ } else wrap.append(footer);
+ const bars=[footer];
+ if(mode==='double') {
+   const top=footer.cloneNode();
+   wrap.prepend(top);
+   bars.push(top);
+ }
+ window.visits=[];
+ function paint(p) {
+   const from=(p-1)*50+1,to=Math.min(total,p*50);
+   const link=(cls,label,dest)=>'<li class="page-item '+cls+'"><a class="page-link" href="'+
+     (p%2?'javascript:;':'javascript:void(0)')+'" data-go="'+dest+'">'+label+'</a></li>';
+   const nav=[];
+   if(mode!=='numbers') nav.push(link('page-first','首页',1));
+   nav.push(link('page-pre'+(p===1?' disabled':''),'‹',p-1));
+   for(let n=1;n<=last;n++) {
+     if(Math.abs(n-p)>1 && (mode==='numbers'||n!==last)) continue;
+     nav.push(link('page-number'+(n===p && mode!=='range'?' active':''),n,n));
+   }
+   if(mode!=='numbers') nav.push(link('page-next','<i>›</i>',p===last?1:p+1));
+   nav.push(link('page-last','»',last));
+   for(const bar of bars) {
+     bar.innerHTML='<div class="pagination-detail"><span class="pagination-info">显示第 '+from+' 到第 '+to+
+       ' 条记录，总共 '+total+' 条记录</span><span class="page-list"><button onclick="window.written=true">每页 50 条</button>'+
+       '<ul><li class="active">50</li><li><button onclick="window.written=true">2</button></li></ul></span></div>'+
+       '<div class="pull-right pagination"><ul class="pagination">'+nav.join('')+'</ul></div>';
+     if (mode==='container' && p===2) {
+       const links=bar.querySelector('.pagination');
+       links.hidden=true;
+       setTimeout(()=>links.hidden=false,1500);
+     }
+   }
+   const rows=Array.from({length:to-from+1},(_,i)=>'<tr><td></td><td>p'+(i+from)+
+     '</td><td>视频</td><td>甲</td><td></td><td></td><td></td><td>待提交</td>'+
+     '<td><button class="page-next" onclick="window.written=true">提交</button></td></tr>');
+   const redraw=()=>{body.innerHTML=rows.join('')};
+   if(!window.visits.length) redraw();
+   else setTimeout(redraw,p===2?650:55);
+ }
+ for(const bar of bars)bar.onclick=e=>{
+   e.preventDefault();
+   const a=e.target.closest('a[data-go]');
+   if(!a) return;
+   const n=Number(a.dataset.go);
+   window.visits.push(n);
+   paint(n);
+ };
+ paint(start);
+}
 app.whenReady().then(async()=>{
  protocol.handle('erp-test',request=>new Response(new URL(request.url).pathname==='/login'?'<!doctype html><body></body>':html,
   {headers:{'content-type':'text/html;charset=utf-8'}}));
@@ -42,9 +108,77 @@ app.whenReady().then(async()=>{
   const reader=source.replace("'https://shopifymgr.doub8.com'",JSON.stringify(route?local:'null')).replace('13000',short||'13000');
   const result=await collect('(async()=>{const logs=[];try {const out=await ('+reader+')('+JSON.stringify(status)+',v=>logs.push(v),()=>document.body.hasAttribute("data-cancel"));return {out,logs}}catch(err){return {error:err.message,logs}}})()');
   assert.equal(await run('!!window.written'),false);
-  console.log(status,result.error||[result.out.rows.map(x=>x[0]),result.out.warning],result.logs||'');
+  console.log(status,result.error||[result.out.rows.length,result.out.warning],result.logs||'');
   return result;
  };
+ const fixture=(...args)=>'('+bootstrap+')(...'+JSON.stringify(args)+')';
+ const full=await check('全部',fixture('outside',1,726));
+ assert.equal(full.out.complete,true,full.out.warning);
+ assert.deepEqual(full.out.counts,{'待提交':8,'待审核':12,'审核失败':0,'审核通过':601,'已作废':105,'全部':726});
+ assert.deepEqual(full.out.rows.map(r=>r[0]),Array.from({length:726},(_,i)=>'p'+(i+1)));
+ assert.deepEqual(full.logs,Array.from({length:15},(_,i)=>({pages:i+1,rows:Math.min(726,(i+1)*50)})));
+ assert.deepEqual(await run('window.visits'),Array.from({length:14},(_,i)=>i+2));
+ for(const [mode,start,expected] of [
+   ['container',1,[2,3]],['double',3,[1,2,3]],['range',2,[1,2,3]],['numbers',3,[2,1,2,3]]
+ ]) {
+   const r=await check('全部',fixture(mode,start));
+   assert.equal(r.out.complete,true,mode+' '+r.out.warning);
+   assert.deepEqual(r.out.rows.map(row=>row[0]),Array.from({length:105},(_,i)=>'p'+(i+1)));
+   assert.deepEqual(await run('window.visits'),expected);
+ }
+ for (const symbol of ['›','»','››']) {
+   const arrows=await check('待提交',`
+     document.querySelector('.pagination .active').hidden=true;
+     next.className='';
+     next.firstChild.textContent='${symbol}';
+     next.before(Object.assign(document.createElement('button'),{textContent:'‹',onclick:()=>window.written=true}));
+     next.after(Object.assign(document.createElement('button'),{textContent:'»',title:'末页',onclick:()=>window.written=true}));
+   `);
+   assert.equal(arrows.out.complete,true);
+   assert.deepEqual(arrows.logs,[{pages:1,rows:2},{pages:2,rows:3}]);
+ }
+ for (const [nav,control] of [['el-pagination','btn-next'],['layui-laypage','layui-laypage-next'],['ant-pagination','ant-pagination-next']]) {
+   const other=await check('待提交',`
+     const bar=next.parentElement;
+     bar.className='${nav}';
+     next.className='${control}';
+     next.innerHTML='<button type="button"><i></i></button>';
+     next.onclick=()=>{
+       bar.querySelector('.active').textContent='2';
+       body.deleteRow(1);
+       body.rows[0].cells[1].textContent='t3';
+     };
+   `);
+   assert.equal(other.out.complete,true,nav);
+ }
+ const numeric=await check('待提交',`
+   next.classList.add('disabled');
+   next.before(Object.assign(document.createElement('button'),{textContent:'2',onclick:next.onclick}));
+   next.onclick=()=>window.written=true;
+ `);
+ assert.equal(numeric.out.complete,true);
+ const conflict=await check('全部',fixture('double')+`;
+   document.querySelector('.fixed-table-pagination .page-number.active a').textContent='2';
+ `);
+ assert(!conflict.out.complete && conflict.out.warning.includes('不一致'));
+ assert.deepEqual(await run('window.visits'),[]);
+ const foreign=await check('全部',fixture('outside')+`;
+   document.querySelector('.fixed-table-pagination').after(document.createElement('table'));
+ `);
+ assert(!foreign.out.complete && foreign.out.warning.includes('未找到'));
+ assert.deepEqual(await run('window.visits'),[]);
+ const stop=await check('待提交',`
+   next.onclick=e=>{e.preventDefault();setTimeout(()=>document.body.setAttribute('data-cancel','1'),80)};
+ `);
+ assert.deepEqual(stop,{error:'读取已取消。',logs:[{pages:1,rows:2}]});
+ for(const change of [
+   "document.querySelector('.pagination .active').textContent='2'",
+   "page=1; draw(); document.querySelector('.pagination .active').textContent='3'"
+ ]) {
+   const stuck=await check('待提交','next.onclick=e=>{e.preventDefault();'+change+'}','1800');
+   assert(!stuck.out.complete && stuck.out.warning.includes('第 2 页'));
+   assert.deepEqual(stuck.logs,[{pages:1,rows:2}]);
+ }
  const expired='ERP 登录已失效，请重新登录。';
  assert.equal((await check('待提交','','','/login?next=tasks')).error,expired);
  const redirected=await check('待提交',`

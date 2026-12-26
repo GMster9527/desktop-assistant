@@ -4,7 +4,7 @@ const { createUninstall } = require('./uninstall');
 const path = require('path');
 const { registerERP, loginURL } = require('./erp-window');
 const { registerDirect } = require('./erp-direct');
-const { centeredBounds, centerWindow, cancelCentering } = require('./window-placement');
+const { centeredBounds, centerWindow, cancelCentering, centeringDisplayId } = require('./window-placement');
 const { version } = require('./package.json');
 const { pathToFileURL } = require('node:url');
 const { createBaiduTranslator } = require('./baidu');
@@ -29,8 +29,12 @@ const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
 const iconPath = (name) => path.join(__dirname, 'assets', name);
 
 // 全部按 Electron 的屏幕坐标计算，副屏可以在主屏的左侧或上方。
-function ballWorkArea([x, y]) {
-  return screen.getDisplayNearestPoint({ x: x + BALL / 2, y: y + BALL / 2 }).workArea;
+function ballDisplay([x, y]) {
+  return screen.getDisplayNearestPoint({ x: x + BALL / 2, y: y + BALL / 2 });
+}
+
+function ballWorkArea(pos) {
+  return ballDisplay(pos).workArea;
 }
 
 function fitBall(pos, snap = 0, wa = ballWorkArea(pos)) {
@@ -232,8 +236,16 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     sendAnchor();
   }
 
-  function centerPanel(wa = screen.getDisplayMatching(mainWindow.getBounds()).workArea) {
-    centerWindow(mainWindow, wa, PANEL.w, PANEL.h);
+  function panelDisplay() {
+    // 刚展开时旧窗口的边界可能还在另一块屏。刷新工作区时按原显示器 ID 找回，
+    // 拔屏、手动拖动或复查结束后才按面板的实际位置选屏。
+    const id = centeringDisplayId(mainWindow);
+    const display = id == null ? null : screen.getAllDisplays().find(item => item.id === id);
+    return display || screen.getDisplayMatching(mainWindow.getBounds());
+  }
+
+  function centerPanel(display = panelDisplay()) {
+    centerWindow(mainWindow, display.workArea, PANEL.w, PANEL.h, display.id);
   }
 
   // 缩放、任务栏和显示器变化后重新读取工作区，不沿用旧分辨率下的中心。
@@ -266,19 +278,19 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
     stopDrag();
     stopCursorWatch();
     const opening = mode === 'ball' || hiddenToTray;
+    // 在 restore/show 可能改变原生窗口的位置之前，按悬浮球中心选定目标屏。
+    const display = opening ? ballDisplay(ballPos) : panelDisplay();
     hiddenToTray = false;
     if (mainWindow.isMinimized()) mainWindow.restore();
-    // 从球打开时固定目标屏，不能用扩展菜单或跨屏移动前的原生窗口选屏。
-    const wa = opening ? ballWorkArea(ballPos) : screen.getDisplayMatching(mainWindow.getBounds()).workArea;
     if (opening) {
       mode = 'panel';
       if (canShape) mainWindow.setShape([]);
       mainWindow.setAlwaysOnTop(false);
       mainWindow.setSkipTaskbar(false);
-      mainWindow.setBounds(centeredBounds(wa, PANEL.w, PANEL.h));
+      mainWindow.setBounds(centeredBounds(display.workArea, PANEL.w, PANEL.h));
     }
     mainWindow.show();
-    centerPanel(wa);
+    centerPanel(display);
     // 已展开时只调整原生窗口，不重置置顶按钮和编辑状态。
     if (opening) mainWindow.webContents.send('mode-changed', 'panel');
     return mode;
@@ -286,6 +298,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
 
   function hideToTray() {
     hiddenToTray = true;
+    cancelCentering(mainWindow);
     stopCursorWatch();
     stopDrag();
     mainWindow?.hide();
@@ -302,7 +315,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
   }
 
   // 诊断只显示尺寸、相对偏移和连接状态，不收集桌面内容或 ERP 表单。
-  async function showDiagnostics() {
+  async function showDiagnostics(parent) {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const b = mainWindow.getBounds();
     const display = mode === 'panel' ? screen.getDisplayMatching(b) :
@@ -316,10 +329,12 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
       mode === 'panel' ? '主面板 ' + b.width + ' × ' + b.height + ' DIP，中心偏移 X ' + dx + ' / Y ' + dy + ' DIP' : '当前为悬浮球模式',
       'ERP 最近状态　' + erp.diagnostic()
     ].join('\n');
-    const { response } = await dialog.showMessageBox({
+    const options = {
       type: 'info', title: '黑洞助理', message: '窗口和登录诊断', detail,
       buttons: ['关闭', '复制信息'], defaultId: 0, cancelId: 0
-    });
+    };
+    const { response } = parent instanceof BrowserWindow && !parent.isDestroyed()
+      ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     if (response === 1) clipboard.writeText(detail);
   }
 
@@ -452,7 +467,7 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
   });
 
   app.whenReady().then(() => {
-    erp = registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, showPanel, fromAssistant, getMainWindow: () => mainWindow });
+    erp = registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, dialog, showDiagnostics, showPanel, fromAssistant, getMainWindow: () => mainWindow });
     direct = registerDirect({ipcMain, shell, getMainWindow:()=>mainWindow, fromAssistant, loginURL});
     preferences = createBaiduSettings({ safeStorage, directory: app.getPath('userData') });
     openAtLogin = app.getLoginItemSettings().openAtLogin;

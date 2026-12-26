@@ -94,7 +94,7 @@ async function collectRuiku(status, progress, aborted) {
         });
         const names=columns.map(c=>c.name);
         if (!names.includes('需求编号') || !names.includes('任务类型') || !names.some(n=>['需求名称','需求发布人','需求明细数'].includes(n))) continue;
-        const wrap=t.closest('.bootstrap-table,.layui-table-view,.el-table,.ant-table-wrapper') || t.parentElement;
+        const wrap=t.closest('.bootstrap-table,.layui-table-view,.el-table,.ant-table-wrapper') || t.closest('.fixed-table-container') || t.parentElement;
         const fixed=t.closest('.layui-table-header,.fixed-table-header,.el-table__header-wrapper');
         const body = fixed ? listed(wrap,'.layui-table-main table,.fixed-table-body table,.el-table__body-wrapper table')[0] : t;
         if (!body || found.some(f=>f.body===body)) continue;
@@ -116,24 +116,74 @@ async function collectRuiku(status, progress, aborted) {
     if (found.length>1) fail('发现多个可见的需求表，请只保留当前任务页。');
     return found[0];
   }
-  function pager(t) {
-    const roots=listed(t.wrap,'.pagination,.layui-laypage,.el-pagination,.ant-pagination,[role=navigation][aria-label*="分页"]');
-    const bars=roots.filter(a=>!roots.some(b=>b!==a&&a.contains(b)));
-    if (bars.length>1) return {error:'发现多个分页栏，已停止翻页。'};
-    const bar=bars[0];
-    if (!bar) return {};
-    const current=listed(bar,'.active,.layui-laypage-curr,.is-active,.ant-pagination-item-active,[aria-current=page]')[0];
-    const number=Number(compact(current).match(/\d+/)?.[0]) || 0;
-    const controls=listed(bar,'button,a,[role=button],li');
-    const home=controls.find(el=>/^(?:1|首页)$/.test(compact(el)) && !el.closest('.page-prev,.page-next,.page-last,.disabled')) ||
-      controls.find(el=>el.matches('.page-first,.layui-laypage-first') || /^(首页|First page)$/i.test(el.getAttribute('aria-label') || el.title));
-    const next=controls.filter(el=>!el.closest('.page-last') && (el.matches('.page-next,.layui-laypage-next,.btn-next,.ant-pagination-next,[rel=next]') ||
-        /^(?:下一页|下页|Next|Next page|›|>)$/i.test(el.getAttribute('aria-label')||el.title||compact(el))));
-    const buttons=next.filter(a=>!next.some(b=>a!==b && b.contains(a)));
-    if (buttons.length!==1) return {number,home,error:'无法唯一识别下一页，请核对分页。'};
-    return {number,home,button:buttons[0]};
-  }
   const disabled = el => el?.closest('.disabled,.is-disabled,.layui-disabled,.ant-pagination-disabled,[disabled],[aria-disabled=true]');
+  const excluded='table,[role=table],[role=grid],.fixed-table-toolbar,.pagination-detail,.page-list,.dropdown-menu,.el-pagination__sizes,.ant-pagination-options';
+  function readBar(bar,hint) {
+    const items=selector=>listed(bar,selector).filter(el=>!el.closest(excluded));
+    const info=listed(bar.closest('.fixed-table-pagination') || bar,'.pagination-info')[0];
+    const range=compact(info).replace(/[,，]/g,'').match(/(\d+)(?:到|至|[-–—~～]|to)第?(\d+)/i);
+    const start=Number(range?.[1]) || 0, end=Number(range?.[2]) || 0;
+    const digit=el=>Number(compact(el).match(/^(?:第|page)?(\d+)页?(?:\(current\))?$/i)?.[1]) || 0;
+    const current=items('.active,.current,.selected,.layui-laypage-curr,.is-active,.ant-pagination-item-active,[aria-current=page],[aria-current=true]').map(digit).find(Boolean);
+    const number=current || (start===1?1:0);
+    const page=number || (start>1 && !hint ? 0 : hint || 1);
+    const nums=new Map(), next=[], prev=[], home=[], arrows=[];
+    // 只取分页栏内真正的按钮。li 和内部的 a 算同一个控件，保留 li 的方向及禁用状态。
+    const action='a,button,[role=button]';
+    for (const el of items(action+',li,.page-link,.page-next,.page-pre,.page-prev,.page-first,.page-number')) {
+      if (el.querySelector(action) || el.parentElement.closest(action) ||
+          (!el.matches(action) && el.parentElement.closest('li,.page-link'))) continue;
+      const value=compact(el), label=(el.getAttribute('aria-label') || el.title || '').replace(/\s/g,'');
+      if (el.closest('.page-last,.layui-laypage-last,.last,[rel=last]') || /(?:尾页|末页|最后一页|lastpage|^last$|提交|退回|删除|修改|审核|作废)/i.test(label)) continue;
+      const caption=value.replace(/[<>＜＞‹›«»←→❮❯]/g,'');
+      if (caption && !/^(?:\d+|第\d+页|首页|第一页|[上下]一?页|(?:first|next|prev(?:ious)?)(?:page)?)$/i.test(caption)) continue;
+      const title=label || caption || value;
+      if (el.closest('.page-first,.layui-laypage-first,[rel=first]') || /^(?:首页|第一页|first(?:page)?)$/i.test(title)) home.push(el);
+      else if (el.closest('.page-next,.layui-laypage-next,.btn-next,.ant-pagination-next,[rel=next]') ||
+        /^(?:下一?页|(?:goto)?next(?:page)?|[>＞›→❯])$/i.test(title)) next.push(el);
+      else if (el.closest('.page-pre,.page-prev,.layui-laypage-prev,.btn-prev,.ant-pagination-prev,[rel=prev]') ||
+        /^(?:上一?页|(?:goto)?prev(?:ious)?(?:page)?|[<＜‹←❮])$/i.test(title)) prev.push(el);
+      else if (/^(?:»|››|>>|＞＞)$/.test(value)) arrows.push(el);
+      else {
+        const n=digit(el);
+        if (n) nums.set(n,nums.has(n)?null:el);
+      }
+    }
+    const one=choices=>choices.length===1?choices[0]:null;
+    const usable=el=>el && !disabled(el) ? el : null;
+    const forward=one(next);
+    return {number,start,end,page,
+      home:usable(one(home)) || usable(nums.get(1)),
+      back:usable(one(prev)) || usable(nums.get(page-1)),
+      button:usable(forward) || (page && usable(nums.get(page+1))) || (!next.length && one(arrows)) || forward,
+      error:next.length>1?'发现多个下一页按钮，请核对分页栏。':''};
+  }
+  function pager(t,hint) {
+    const wrap=t.wrap;
+    const nav='.pagination,.layui-laypage,.el-pagination,.ant-pagination,[role=navigation][aria-label*="分页"]';
+    const inside=el=>listed(el,nav).filter(n=>!n.closest(excluded));
+    let roots=listed(wrap,'.fixed-table-pagination').filter(el=>!el.closest(excluded));
+    if (!roots.length) roots=inside(wrap);
+    // 有些版本将底栏放在表格容器的外侧。仅允许紧邻的 Bootstrap 分页栏，
+    // 同级区域还有其他表格时不借用其分页，也不在整个页面搜索按钮。
+    if (!roots.length && wrap.matches('.bootstrap-table,.fixed-table-container,.fixed-table-body') &&
+        !listed(wrap.parentElement,'table').some(table=>!wrap.contains(table))) {
+      roots=[wrap.previousElementSibling,wrap.nextElementSibling].filter(el=>
+        visible(el) && el.matches('.fixed-table-pagination') && !el.closest(excluded));
+    }
+    // div.pagination > ul.pagination 属于一套控件。上下两个分页栏须指向同一页，只点击一次。
+    roots=roots.flatMap(el=>{
+      const nested=el.matches('.fixed-table-pagination') ? inside(el) : [];
+      return nested.length ? nested : [el];
+    });
+    const bars=roots.filter(el=>!roots.some(other=>other!==el && other.contains(el))).map(bar=>readBar(bar,hint));
+    const bar=bars[0];
+    if (!bar) return {page:hint || 1};
+    if (bars.some(b=>b.error || b.page!==bar.page || b.start!==bar.start || b.end!==bar.end ||
+        !!b.button!==!!bar.button || !!disabled(b.button)!==!!disabled(bar.button)))
+      return {page:bar.page,error:bar.error || '多个分页栏状态不一致，请只保留当前任务表。'};
+    return bar;
+  }
   function refreshControl(t) {
     // 仅使用 Bootstrap Table 自带的刷新按钮，不能误点其他工具栏的提交按钮。
     if (!t.wrap.matches('.bootstrap-table')) return null;
@@ -152,8 +202,9 @@ async function collectRuiku(status, progress, aborted) {
     node.click();
   }
   const wait = ms=>new Promise(resolve=>setTimeout(resolve,ms));
-  async function settled(doc,previous,changingTab,reset=false) {
+  async function settled(doc,previous,changingTab,move='',collected=0) {
     const deadline=Date.now()+13000;
+    const expected=move==='home' ? 1 : move && previous.page ? previous.page+(move==='back'?-1:1) : 0;
     let since=0, last='', selectedOnce=false;
     while(Date.now()<deadline) {
       const c=control(doc);
@@ -168,15 +219,24 @@ async function collectRuiku(status, progress, aborted) {
         (changingTab && (t?.body!==previous.body || t?.firstRow!==previous.firstRow)) ||
         (zero && !t?.rows.length && !previous.rows.length);
       if (t && changed && (zero ? !t.rows.length && !t.malformed : t.rows.length || (t.empty && c.counts[status]==null))) {
-        const bar=pager(t);
-        if (reset ? bar.number!==1 : (!changingTab && previous?.page && bar.number && previous.page+1!==bar.number)) {since=0;await wait(180);continue;}
-        const stamp=t.signature+'|'+bar.number+'|'+c.counts[status];
+        const bar=pager(t,expected);
+        // 页码、区间文字、表格数据可能先后更新。没有活动页码时，按可见的记录区间检查顺序。
+        if ((expected && bar.number && bar.number!==expected) || (bar.number===1 && bar.start>1) ||
+            (bar.start && (bar.end-bar.start+1!==t.rows.length || (expected===1 && bar.start!==1))) ||
+            (move==='next' && previous.bar.end && bar.start && previous.bar.end+1!==bar.start) ||
+            (move==='back' && previous.bar.start && bar.end && previous.bar.start-1!==bar.end)) {
+          since=0;await wait(180);continue;
+        }
+        const stamp=[t.signature,bar.number,bar.start,bar.end,bar.error,!!bar.button,!!disabled(bar.button),c.counts[status]].join('|');
         if (!since || stamp!==last) {since=Date.now();last=stamp;}
-        if (Date.now()-since>=540) return {...t,bar,counts:c.counts,page:bar.number};
+        // 有些列表先填充数据，稍后才挂载可点击的页码。
+        const missing=collected+t.rows.length<c.counts[status] && (!bar.button || disabled(bar.button));
+        if (Date.now()-since>=(missing?1440:540)) return {...t,bar,counts:c.counts,page:bar.page};
       } else since=0;
       await wait(180);
     }
     guard();
+    if (move) fail('无法确认「'+status+'」'+(expected?'第 '+expected+' 页':'上一页')+'已加载。请检查页码、重复数据或加载状态。');
     fail('无法确认「'+status+'」的新表格已加载，请检查页签、加载情况与分页。');
   }
   // 主窗口就绪后，任务 iframe 和 Bootstrap 表头还可能异步加载。
@@ -204,20 +264,23 @@ async function collectRuiku(status, progress, aborted) {
   else if (refresh) click(refresh);
   const reloading=!first.on || !!refresh;
   let current=await settled(doc,reloading?prior:null,reloading);
-  if (current.page>1 && current.bar.home && !disabled(current.bar.home)) {
+  const later=t=>t.page>1 || t.bar.start>1;
+  for (let steps=0;later(current) && steps<300;steps++) {
+    const {home,back}=current.bar;
+    if (!home && !back) break;
     if (!control(doc).on) fail('页签已切换，请重新选择。');
-    click(current.bar.home);
-    current=await settled(doc,current,false,true);
+    click(home || back);
+    current=await settled(doc,current,false,home?'home':'back');
   }
   const schema = current.names.join('|');
   const names=current.names.slice(), counts=current.counts, total=counts[status];
   const rows=[], seen=new Set(), issues=new Set(), id=current.id;
   if (!names.some(n=>['审核状态','提交状态','需求状态'].includes(n)) && status!=='全部') names.push('审核状态');
-  if (current.page>1) issues.add('开始时不是第一页，前面的数据未读取。');
+  if (later(current)) issues.add('无法自动回到第一页，请在 ERP 回到第一页后重试。');
   for (let pages=1;;pages++) {
     guard();
     if (current.names.join('|')!==schema) { issues.add('表头发生变化，停止读取。'); break; }
-    if (current.counts[status]!==total) issues.add('读取期间页签数量发生变化。');
+    if (current.counts[status]!==total) { issues.add('读取期间页签数量发生变化，请重新搜索后重试。'); break; }
     if (current.malformed) issues.add('有表格行无法识别，已跳过。');
     const before=rows.length;
     for (const row of current.rows) {
@@ -233,12 +296,17 @@ async function collectRuiku(status, progress, aborted) {
     if (total!=null && rows.length>total) {issues.add('读取条数超过页签数量。');break;}
     const bar=current.bar;
     if (bar.error) {issues.add(bar.error);break;}
-    if (!bar.button || disabled(bar.button)) break;
+    if (later(current) && pages===1) break;
+    if (bar.end && bar.end===total) {issues.add('已到末页，去重后条数不足，请重新搜索后重试。');break;}
+    if (!bar.button || disabled(bar.button)) {
+      if (total!=null) issues.add('第 '+pages+' 页'+(bar.button?'的下一页按钮已禁用':'未找到可用的下一页或页码')+'，请核对任务表分页。');
+      break;
+    }
     if (pages>=300 || rows.length>=20000) {issues.add('本次读取已达上限。');break;}
     try {
       if (!control(doc).on) fail('页签已切换，已停止。');
       click(bar.button);
-      current=await settled(doc,current,false);
+      current=await settled(doc,current,false,'next',rows.length);
     } catch(err) {
       // 会话失效时本次读取作废，不能把前几页作为部分成功返回。
       if (err===expired || err===denied) throw err;

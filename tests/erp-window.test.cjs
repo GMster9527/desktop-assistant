@@ -277,6 +277,29 @@ if (process.versions.electron) {
     assert.equal(h.events.at(-1).kind, 'bye');
   });
 
+  test('登录窗口可打开诊断，旧请求、旧计时器和网页错误信息不能改变新诊断', async t => {
+    const h = simulated();
+    t.after(h.bridge.dispose);
+    await h.open();
+    const w = h.window;
+    assert.ok(w.menu.find(item=>item.label==='登录诊断'));
+    w.webContents.executeJavaScript = async () => 'accepted';
+    const post={url:w.url,method:'POST',resourceType:'xhr'};
+    const start = id=>h.session.filter({...post,id},res=>assert.equal(res.cancel,false));
+    start(1);
+    h.session.complete({...post,id:1,statusCode:200});
+    start(2);
+    h.session.complete({...post,id:1,statusCode:403});
+    assert.match(h.bridge.diagnostic(),/等待锐酷响应/);
+    h.session.complete({...post,id:2,statusCode:401});
+    await pause(350);
+    assert.match(h.bridge.diagnostic(),/HTTP 401/);
+    assert.equal(w.url,post.url);
+    w.webContents.emit('did-fail-load',{},-101,'unknown secret','https://shopifymgr.doub8.com/index?t=private',true);
+    assert.match(h.bridge.diagnostic(),/跳转失败.*ERP_LOAD/);
+    assert.doesNotMatch(h.bridge.diagnostic(),/private|secret/);
+  });
+
   test('主动重新登录关闭旧会话，拒绝外部请求和前一个窗口的迟到事件', async t => {
     const h = simulated();
     t.after(h.bridge.dispose);
@@ -383,7 +406,10 @@ if (process.versions.electron) {
     w.webContents.emit('dom-ready');
     assert.deepEqual(await Promise.all([pending, other]), [{ok:true}, {ok:true}]);
     assert.ok(w.shown);
-    assert.equal(w.webContents.listenerCount('dom-ready'), 0);
+    // 初次加载的临时监听器已经解除。只保留供后续页面重新注册诊断的监听器。
+    assert.deepEqual(w.webContents.listeners('dom-ready').map(fn=>fn.name), ['arm']);
+    await h.open();
+    assert.deepEqual(w.webContents.listeners('dom-ready').map(fn=>fn.name), ['arm']);
   });
 
   test('登录失败区分域名、证书、拒绝访问和不安全跳转，重新打开能恢复', async t => {

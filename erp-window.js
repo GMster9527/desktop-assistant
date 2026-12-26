@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { watchLogin } = require('./erp-login');
 const { randomUUID } = require('node:crypto');
 const { centeredBounds, centerWindow } = require('./window-placement');
 
@@ -142,9 +143,9 @@ function pollScript(id) {
   })()`;
 }
 
-function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, showPanel, fromAssistant, getMainWindow }) {
+function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, dialog, showDiagnostics, showPanel, fromAssistant, getMainWindow }) {
   let win, active, opening, guideFile, expired = false, disposed = false;
-  let lastStatus = '未连接';
+  let lastStatus = '未连接', verification = '';
 
   function workArea() {
     const main = getMainWindow();
@@ -278,7 +279,8 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
   }
 
   async function connect() {
-    let current, stage = 'SESSION';
+    let current, login, stage = 'SESSION';
+    verification = '';
     lastStatus = '正在打开登录页';
     try {
       // 非 persist 分区，每次连接独立，断开后不复用之前的登录状态。
@@ -286,7 +288,13 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
       isolated.setPermissionRequestHandler((_c, _p, callback) => callback(false));
       isolated.setPermissionCheckHandler(() => false);
       isolated.on('will-download', e => e.preventDefault());
-      isolated.webRequest.onBeforeRequest(({ resourceType, url }, done) => {
+      isolated.webRequest.onBeforeRequest(({ resourceType, url, id, method }, done) => {
+        if (current && current === win && !expired && !disposed && method === 'POST' &&
+            atLogin(url) && atLogin(current.webContents.getURL())) {
+          login?.begin(id);
+          verification = '';
+          lastStatus = '登录请求已发出，等待锐酷响应';
+        }
         const navigation = resourceType === 'mainFrame' || resourceType === 'subFrame';
         done({ cancel: navigation && !allowed(url) });
       });
@@ -304,6 +312,34 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
         }
       });
       const contents = current.webContents;
+      function report(message) {
+        if (win !== current || disposed || expired) return;
+        if (message.startsWith('登录请求 HTTP ')) verification = message;
+        lastStatus = message;
+        send('login-phase', {message});
+      }
+      login = watchLogin({
+        contents,
+        valid: (installing = false) => current === win && !disposed && !expired && !contents.isDestroyed() &&
+          (installing || !contents.isLoadingMainFrame()) && atLogin(contents.getURL()),
+        report,
+        recover: () => visitHome(current),
+        stalled: async (detail, valid) => {
+          if (!dialog || !current.isVisible()) return;
+          try {
+            const { response } = await dialog.showMessageBox(current, {
+              type:'info', title:'黑洞助理 · 登录诊断', message:'锐酷还没有打开后台',
+              detail: detail + '\n可以在本次会话中打开后台检查，也可返回助理使用浏览器直连。不会重复提交登录表单。',
+              buttons:['继续等待','进入后台','返回助理'], defaultId:0, cancelId:0
+            });
+            if (!valid()) return;
+            if (response === 1) visitHome(current);
+            if (response === 2) { showPanel(); send('back'); }
+          } catch { /* 父窗口已关闭 */ }
+        }
+      });
+      contents.on('dom-ready', login.arm);
+      contents.on('did-finish-load', login.arm);
       if (Menu && showPanel) {
         const back = kind => {
           if (win !== current || disposed) return;
@@ -311,12 +347,14 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
           send(kind);
         };
         current.setMenu(Menu.buildFromTemplate([
+          {label:'登录诊断', click:()=>showDiagnostics?.(current)},
           {label:'重新登录', click:()=>back('restart')},
           {label:'返回黑洞助理', click:()=>back('back')},
           {label:'在浏览器登录', click:()=>shell.openExternal(LOGIN).catch(()=>back('browser-error'))}
         ]));
       }
       current.once('closed', () => {
+        login.stop();
         isolated.closeAllConnections?.().catch(() => {});
         isolated.clearStorageData().catch(() => {});
         if (win !== current) return;
@@ -345,6 +383,7 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
       contents.on('will-prevent-unload', e => e.preventDefault());
       contents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => {
         if (current !== win || inPlace) return;
+        if (mainFrame) login.stop();
         if (mainFrame && !opening && atLogin(_url) && !atLogin(contents.getURL())) {
           return invalidate(current, 'redirect');
         }
@@ -358,26 +397,36 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
       if (current !== win || current.isDestroyed()) return openFailure({ code: 'ERP_CLOSED' });
       let leftLogin = !atLogin(contents.getURL());
       lastStatus = leftLogin ? '已离开登录页' : '登录页已打开';
-      // 只根据同站的 HTTP 状态和页面跳转判断会话是否已经失效。
+      login.arm();
+      // 网络监听器只判断同站 HTTP 状态和页面跳转。
       // 不读取响应正文、请求体、表单、授权头或 Cookie。
       const filter={urls:[ORIGIN+'/*']};
-      isolated.webRequest.onCompleted?.(filter, ({ url, method, resourceType, statusCode }) => {
+      isolated.webRequest.onCompleted?.(filter, ({ url, method, resourceType, statusCode, id }) => {
         if (win !== current || disposed || !allowed(url) || contents.isDestroyed()) return;
         if (atLogin(url) && method === 'POST') {
-          if (atLogin(contents.getURL()) && !expired && Number.isInteger(statusCode)) {
-            lastStatus = '登录请求 HTTP ' + statusCode + '（登录结果以网页为准）';
+          if (login.matches(id) && atLogin(contents.getURL()) && !expired && Number.isInteger(statusCode)) {
+            lastStatus = '登录请求 HTTP ' + statusCode + (statusCode === 200 ? ' · 等待网页验证结果' : ' · 请查看网页提示');
+            verification = '登录请求 HTTP ' + statusCode;
             send('login-status', {status:statusCode});
+            login.completed(statusCode, id);
           }
           return;
         }
         if (!atLogin(contents.getURL()) && ['mainFrame','subFrame','xhr'].includes(resourceType) &&
             [401,419,440].includes(statusCode)) invalidate(current, 'http-' + statusCode);
       });
-      isolated.webRequest.onErrorOccurred?.(filter, ({url,method,error}) => {
+      isolated.webRequest.onErrorOccurred?.(filter, ({url,method,error,id}) => {
         if (win !== current || disposed || expired || !atLogin(url) || method !== 'POST' || error==='net::ERR_ABORTED') return;
+        if (!login.matches(id) || !atLogin(contents.getURL())) return;
+        login.stop();
         const code = /^net::(ERR_[A-Z0-9_]{1,55})$/.exec(error)?.[1];
         lastStatus = '登录请求出错（' + (code || 'ERP_NETWORK') + '）';
         send('login-status',{code:code || 'ERP_NETWORK'});
+      });
+      contents.on('did-fail-load', (_event, errno, code, url, mainFrame) => {
+        if (!mainFrame || errno === -3 || !allowed(url) || atLogin(url)) return;
+        const error = /^ERR_[A-Z0-9_]{1,55}$/.test(code) ? code : 'ERP_LOAD';
+        report('后台跳转失败（' + error + '），请检查网络后重试。');
       });
       contents.on('did-frame-navigate', (_event,url,status,_statusText,mainFrame) => {
         if (current !== win || mainFrame || !active || !allowed(url)) return;
@@ -389,6 +438,7 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
         // 服务器可能从后台经 302 回到登录页，起始导航地址仍是原页面。
         if (leftLogin && atLogin(url)) return invalidate(current, 'redirect');
         if (leftLogin && [401,419,440].includes(status)) return invalidate(current, 'http-' + status);
+        login.stop();
         leftLogin = !atLogin(url);
         lastStatus = status >= 400 ? '页面 HTTP ' + status : leftLogin ? '已离开登录页' : '仍在登录页';
         send('page', {state: status >= 400 ? 'failed' : atLogin(url) ? 'login' : 'site'});
@@ -431,7 +481,8 @@ function registerERP({ BrowserWindow, ipcMain, session, shell, screen, Menu, sho
   ipcMain.handle('erp-open', open);
   ipcMain.on('erp-command', command);
   return {
-    diagnostic: () => lastStatus,
+    diagnostic: () => verification && !lastStatus.startsWith(verification)
+      ? lastStatus + '\n上次验证　' + verification : lastStatus,
     dispose() {
       disposed = true;
       ipcMain.removeHandler('erp-open');

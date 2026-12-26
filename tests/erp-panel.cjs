@@ -17,7 +17,8 @@ const names = ['需求编号','需求名称','需求发布人','任务类型','�
 const rows = keys.slice(0,5).filter(k=>counts[k]).map((k,i)=>
   ['TASK0'+i,'方案'+i,'发布人'+k,'常规视频（条）','2026-12-25','当前任务数：8',k,'进行中']);
 const requests = [];
-let slow = false, fail = false;
+let slow = false, fail = false, partial = false, diagnostics = 0;
+ipcMain.on('show-diagnostics',()=>diagnostics++);
 const opens = [];
 ipcMain.handle('erp-open',(_,fresh)=>opens.push(fresh) === 1 ?
   {ok:false, message:'无法解析锐酷域名（ERR_NAME_NOT_RESOLVED）'} : {ok:true});
@@ -31,6 +32,11 @@ ipcMain.on('erp-command',(event, {kind,id,status})=>{
   send('progress',{p:{pages:1,rows:1}});
   if (fail) return send('failed',{message:'读取超时'});
   const value={names,rows:rows.filter(r=>status==='全部'||r[6]===status),counts,complete:true};
+  if(partial && status==='全部') {
+    value.rows=value.rows.slice(0,1);
+    value.complete=false;
+    value.warning='页码异常，未能读全。';
+  }
   setTimeout(()=>send('result',{value}),slow?800:35);
 });
 async function test(){
@@ -56,12 +62,25 @@ async function test(){
  await hit('#rk-open-erp');
  await until('!$("#rk-read-now").disabled');
  assert.equal(await ev('$("#rk-fallback").hidden && !$("#rk-read-now").hidden'),true);
+ await hit('#rk-login-info');
+ c.send('erp-event',{kind:'login-phase',message:'HTTP 200 · 测试业务码 501'});
+ await until('$("#rk-guide-state").innerText.includes("业务码 501")');
+ assert.equal(diagnostics,1);
  await hit('#rk-link #rk-relogin');
  await until('!$("#rk-read-now").disabled && $("#rk-guide-state").innerText.includes("全新登录窗口")');
  assert.deepEqual(opens,[false,false,true]);
  await hit('#rk-read-now');
  await until('!rk.job && rk.sets.size===6 && rkVisible().length===4');
  assert.deepEqual(requests,keys);
+ await ev('window.originalSets=rk.sets');
+ partial=true;
+ await hit('#task-fetch');
+ await until('!rk.job && rk.notice.includes("页码异常")');
+ assert.equal(await ev('rk.sets===originalSets && rkVisible().length===4'),true);
+ partial=false;
+ await hit('#rk-connect');
+ await until('!rk.job && rk.sets!==originalSets && rkVisible().length===4');
+ assert.deepEqual(requests.slice(6),[...keys,...keys]);
  for(const k of keys){
    await hit('[data-rk-status="'+k+'"]');
    await until('!rk.job && rk.active==='+JSON.stringify(k));

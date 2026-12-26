@@ -77,8 +77,8 @@ async function check(win) {
     cursor = { x: left + x, y: top + y };
     wc.sendInputEvent({ type: 'mouseMove', x, y });
   };
-  const centered = () => {
-    const wa = screen.getDisplayNearestPoint({ x: origin[0] + 32, y: origin[1] + 32 }).workArea;
+  const ballDisplay = () => screen.getDisplayNearestPoint({ x: origin[0] + 32, y: origin[1] + 32 });
+  const centered = (wa = ballDisplay().workArea) => {
     const b = win.getBounds();
     assert.ok(Math.abs(b.x + b.width / 2 - wa.x - wa.width / 2) < 2, '面板在当前工作区水平居中');
     assert.ok(Math.abs(b.y + b.height / 2 - wa.y - wa.height / 2) < 2, '面板在当前工作区垂直居中');
@@ -255,20 +255,45 @@ async function check(win) {
     await hover();
     console.log('✓ 减号收起、防误弹、悬停按钮、透明区域移出与漏发事件');
   }
-  for (const clickCount of [1, 2]) for (const type of ['mouseDown', 'mouseUp']) {
-    wc.sendInputEvent({ type, x: center[0], y: center[1], button: 'left', clickCount });
+  for (const clickCount of [1, 2]) {
+    for (const type of ['mouseDown', 'mouseUp']) {
+      wc.sendInputEvent({ type, x: center[0], y: center[1], button: 'left', clickCount });
+    }
+    if (clickCount === 1) {
+      await pause(100);
+      assert.ok(await ball(), '快速双击的第二击仍应落在悬浮球');
+    }
   }
   await until(panel, '双击悬浮球');
   centered();
-  // 模拟系统在 show() 返回后异步恢复了旧位置。检查实际窗口和面板内容。
-  offset();
-  await pause(260);
+  // 模拟首轮校正结束后才发生的 Windows 位移。检查原生边界与实际可见内容。
+  await pause(340);
+  const initial = win.getBounds();
+  win.setPosition(initial.x - 5, initial.y - 48);
+  await pause(180);
   centered();
-  const panelDelta = await read(`(() => {
+  const fraction = await read(`(() => {
     const r = document.querySelector('#panel').getBoundingClientRect();
-    return [r.left + r.width / 2 - innerWidth / 2, r.top + r.height / 2 - innerHeight / 2];
+    return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight];
   })()`);
-  assert.ok(panelDelta.every(d => Math.abs(d) < 1), '可见面板与原生窗口同心');
+  const content = win.getContentBounds();
+  const display = ballDisplay(), wa = display.workArea;
+  const dx = content.x + content.width * fraction[0] - wa.x - wa.width / 2;
+  const dy = content.y + content.height * fraction[1] - wa.y - wa.height / 2;
+  assert.ok(Math.abs(dx) < 2 && Math.abs(dy) < 2, '可见面板与工作区同心');
+  // 打开后缩放变化，系统仍报告旧屏边界。必须按悬浮球所在屏的新工作区复查。
+  const { getDisplayMatching, getAllDisplays } = screen;
+  try {
+    const old = { ...display, id: display.id + 1, scaleFactor: 1.5, workArea: { ...wa, x: wa.x - wa.width } };
+    const changed = { ...display, workArea: { ...wa, y: wa.y + 32, height: wa.height - 32 } };
+    screen.getAllDisplays = () => [old, changed];
+    screen.getDisplayMatching = () => old;
+    screen.emit('display-metrics-changed', {}, changed, ['workArea', 'scaleFactor']);
+    centered(changed.workArea);
+  } finally {
+    screen.getDisplayMatching = getDisplayMatching;
+    screen.getAllDisplays = getAllDisplays;
+  }
   cursor = { x: pos[0] + 3, y: pos[1] + 3 };
   shortcut();
   await until(ball, '快捷键收起');

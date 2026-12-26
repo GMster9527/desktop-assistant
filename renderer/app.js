@@ -241,7 +241,7 @@ $('#tabs').onclick = event => {
 // 悬停与拖动共用黑洞的固定中心。
 const ball = $('#ball-button');
 const wrap = $('#ball');
-let hoverTimer, leaveTimer, closeTimer, opening = false, pointer = null, suspendedDialog = false;
+let hoverTimer, leaveTimer, closeTimer, mouseOpenTimer, opening = false, pointer = null, suspendedDialog = false;
 let inOrbit, trackingMouse = false;
 
 function cancelLeave() {
@@ -252,7 +252,13 @@ function cancelLeave() {
   wrap.classList.remove('closing');
 }
 
+function cancelMouseOpen() {
+  clearTimeout(mouseOpenTimer);
+  mouseOpenTimer = null;
+}
+
 function resetMenu(shrink = true) {
+  if (shrink) cancelMouseOpen();
   clearTimeout(hoverTimer);
   wrap.classList.remove('closing');
   cancelLeave();
@@ -385,7 +391,7 @@ function applyBallLayout({ left, top, size, collapsed }) {
 bridge.onBallMenuLayout(applyBallLayout);
 
 async function expandOrbit(focusFirst = false, hover = false) {
-  if (pointer || opening || !menu.hidden || wrap.hidden) return;
+  if (pointer || mouseOpenTimer || opening || !menu.hidden || wrap.hidden) return;
   // 拖动、快速移出或点击展开面板后，旧请求的应答不能重播弹出动画。
   const request = Symbol();
   opening = request;
@@ -460,7 +466,9 @@ wrap.oncontextmenu = event => {
   bridge.ballContextMenu();
 };
 ball.onpointerdown = event => {
-  if (event.button !== 0 || pointer) return;
+  if (event.button !== 0 || pointer || wrap.hidden) return;
+  const secondClick = !!mouseOpenTimer;
+  if (secondClick) cancelMouseOpen();
   if (opening) resetMenu();
   clearTimeout(hoverTimer);
   cancelLeave();
@@ -468,6 +476,7 @@ ball.onpointerdown = event => {
   ball.setPointerCapture(event.pointerId);
   pointer = {
     id: event.pointerId, x: event.screenX, y: event.screenY, dragging: false,
+    waitForSecondClick: (!event.pointerType || event.pointerType === 'mouse') && !secondClick,
     fromMenu: !menu.hidden, touch: event.pointerType === 'touch',
     left: event.clientX - rect.left - rect.width / 2 + 32,
     top: event.clientY - rect.top - rect.height / 2 + 32
@@ -494,8 +503,15 @@ ball.onpointerup = event => {
   if (!pointer || pointer.id !== event.pointerId) return;
   const click = !pointer.dragging;
   const firstTap = pointer.touch && menu.hidden;
+  const wait = pointer.waitForSecondClick;
   finishDrag();
-  if (click) firstTap ? expandOrbit() : openPanel();
+  if (!click) return;
+  if (firstTap) return expandOrbit();
+  if (!wait) return openPanel();
+  // 保持球在原位接收快速双击的第二次按下，避免第二击落在新面板或桌面。
+  // 第二次按下会撤销计时，松开时只打开一次。拖动、失焦、切换模式也会取消。
+  resetMenu();
+  mouseOpenTimer = setTimeout(() => openPanel(), 260);
 };
 ball.onpointercancel = ball.onlostpointercapture = finishDrag;
 ball.onclick = e => { if (e.detail === 0) openPanel(); }; // 键盘及辅助技术
@@ -507,6 +523,7 @@ function showPin(pinned) {
 }
 function applyMode(mode) {
   const panel = mode === 'panel';
+  cancelMouseOpen();
   finishDrag();
   resetMenu(false);
   wrap.hidden = panel;
@@ -526,6 +543,7 @@ function applyMode(mode) {
 }
 bridge.onModeChanged(applyMode);
 function openPanel(tab) {
+  cancelMouseOpen();
   resetMenu(false);
   if (tab) switchTab(tab);
   bridge.showPanel(); // 主进程用 mode-changed 同步形态

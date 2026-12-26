@@ -31,7 +31,7 @@ async function setup(t,options={}) {
     });
   }
   async function pair() {
-    const {data}=await request('/pair',{version:1});
+    const {data}=await request('/pair',{version:2});
     assert.match(data.token,/^[a-f\d]{64}$/);
     assert.match(data.code,/^\d{6}$/);
     assert.deepEqual(events.pop(),{kind:'pair',code:data.code,session});
@@ -53,7 +53,7 @@ test('直连书签有独立名称，普通网站和登录页不发起连接',asy
 });
 
 test('本机服务限制来源、Host、端点、连接数量和口令，授权前不能发回内容',async t=>{
-  const h=await setup(t),pair={version:1};
+  const h=await setup(t),pair={version:2};
   assert.equal((await h.server.open()).reason,'busy');
   const cors=await h.request('/pair',{}, {'Access-Control-Request-Method':'POST'},'OPTIONS');
   assert.equal(cors.status,204);
@@ -65,8 +65,10 @@ test('本机服务限制来源、Host、端点、连接数量和口令，授权�
     assert.equal(result.headers['access-control-allow-origin'],undefined);
   }
   assert.equal((await h.request('/pair?q=1',pair)).status,403);
+  assert.equal((await h.request('/pair',{version:1})).status,409);
+  assert.equal(h.events.pop().kind,'outdated');
   assert.equal((await h.request('/pair',pair,{'Content-Type':'text/plain'})).status,415);
-  assert.equal((await h.request('/pair',{version:1,extra:'x'.repeat(600)})).status,400);
+  assert.equal((await h.request('/pair',{version:2,extra:'x'.repeat(600)})).status,400);
   assert.equal((await h.request('/poll')).status,403);
   await h.pair();
   assert.equal((await h.request('/pair',pair)).status,409);
@@ -122,7 +124,7 @@ test('无人连接会超时关闭，端口占用时不向其他地址连接',asy
   const h=await setup(t,{pairMs:30});
   await pause(70);
   assert.equal(h.events.pop().reason,'timeout');
-  await assert.rejects(h.request('/pair',{version:1}));
+  await assert.rejects(h.request('/pair',{version:2}));
   const busy=http.createServer();
   busy.listen(0,'127.0.0.1');
   await once(busy,'listening');
@@ -134,7 +136,7 @@ test('无人连接会超时关闭，端口占用时不向其他地址连接',asy
 
 test('页面退出用临时令牌断开，普通跨站表单不能关闭连接',async t=>{
   const h=await setup(t);
-  const {data}=await h.request('/pair',{version:1});
+  const {data}=await h.request('/pair',{version:2});
   const type={'Content-Type':'text/plain'};
   assert.equal((await h.request('/leave',{token:'invalid'},type)).status,403);
   assert.equal((await h.request('/leave',{token:data.token},{...type,Origin:'https://example.org'})).status,403);

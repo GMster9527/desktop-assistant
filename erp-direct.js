@@ -149,7 +149,12 @@ function directLink(emit, { port = PORT, pairMs = 180000, idleMs = 100000 } = {}
     if (s !== current || !body || typeof body !== 'object') return reply(res,400);
     if (pairing) {
       if (s.token) return reply(res,409);
-      if (body.version !== 1) return reply(res,400);
+      // 直连书签自带完整分页脚本。提示替换旧书签，同时保留配对窗口。
+      if (body.version === 1) {
+        notify(s,{kind:'outdated'});
+        return reply(res,409);
+      }
+      if (body.version !== 2) return reply(res,400);
       s.token = nonce();
       const code = String(randomInt(100000,1000000));
       arm(s);

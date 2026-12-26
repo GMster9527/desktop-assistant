@@ -160,6 +160,7 @@ function rkPrepare(status,d){
 }
 function rkStore(status,value){
  const block=rkPrepare(status,value);
+ if(bridge.openERP&&!block.complete)throw Error(block.warning||'读取未完成，已保留原有数据。');
  if(!rk.remote)rk.remote=true
  for(const key of rkKeys){
    const n=block.counts[key];
@@ -202,7 +203,7 @@ function rkStart(mode){
  if(mode!=='batch')rk.active=mode;
  const queue=mode==='batch'?rkKeys.slice():[mode];
  rk.job={queue,total:queue.length,completed:0,bad:[],mode};
- if(rk.direct && mode==='batch')rk.job.pendingBlocks=[];
+ if(bridge.openERP && mode==='batch')rk.job.pendingBlocks=[];
  rk.notice='';rk.action='';rk.showHint=false;resetTaskSearch();
  rkNext();
 }
@@ -255,7 +256,7 @@ function rkTakeMessage(data){
  }
  if(!['failed','result'].includes(data.kind))return;
  clearTimeout(rk.timeout);
- if(job.pendingBlocks)return takeDirectBlock(job,data);
+ if(job.pendingBlocks)return takeTaskBlock(job,data);
  const status=job.status;job.id=0;
  try{
    // 未登录或未选择个人任务时，只提示一次，避免连续六次访问错误页面。
@@ -384,7 +385,7 @@ function rkBind(){
   btn.onclick=()=>restartLogin(rk.pairing||'batch');
   tasksHost.querySelector('.task-source p').append(btn);
  }
- if($('#rk-connect'))$('#rk-connect').onclick=()=>rk.connected?rkStart(rk.direct&&rk.action==='direct-retry'?'batch':rk.active):bridge.openDirect&&!rk.pairing?openDirectTasks():rkGuide(rk.pairing||rk.active);
+ if($('#rk-connect'))$('#rk-connect').onclick=()=>rk.connected?rkStart(rk.action==='batch-retry'?'batch':rk.active):bridge.openDirect&&!rk.pairing?openDirectTasks():rkGuide(rk.pairing||rk.active);
  if($('#rk-stop'))$('#rk-stop').onclick=cancelRead;
  if($('#rk-disconnect'))$('#rk-disconnect').onclick=()=>rkDisconnect('已断开，当前页面仍保留已读取的任务。');
  $('#task-import').onclick=rkImport;

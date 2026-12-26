@@ -112,7 +112,7 @@ async function connectRuikuTab(collect, port) {
 
   try {
     info('正在连接本机的黑洞助理…');
-    const invite=await post('pair',{version:1});
+    const invite=await post('pair',{version:2});
     if (done) return;
     if (!/^[a-f0-9]{64}$/.test(invite.token) || !/^\d{6}$/.test(invite.code)) throw Error();
     token=invite.token;

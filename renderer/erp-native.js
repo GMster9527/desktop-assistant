@@ -64,11 +64,12 @@ bridge.onERP(data => {
     return;
   }
   if (data.kind === 'browser-error') return toast('请在常用浏览器中打开锐酷官网。');
-  if (data.kind === 'login-status') {
+  if (data.kind === 'login-status' || data.kind === 'login-phase') {
     const code=data.code || 'HTTP '+data.status;
-    const status='登录请求返回 '+code+'。请以锐酷提示为准，失败时可重新登录或使用浏览器。';
+    const status=data.kind==='login-phase' ? data.message : '登录请求返回 '+code+'。请点「登录诊断」查看验证和跳转状态。';
+    if (rk.pairing) rk.loginStatus=status;
     if ($('#rk-link')) rkPairStatus(status);
-    else if (rk.pairing) { rk.loginStatus=status; rkPaint(); }
+    else if (rk.pairing) rkPaint();
     return;
   }
   if (data.kind === 'guide-error') {
@@ -121,6 +122,7 @@ function rkGuide(mode='batch', fresh=false) {
     </div>
     <p class="hint">重新登录会关闭助理中的旧 ERP 窗口，浏览器中的登录不受影响。已登录但没有跳转时可点「进入后台」。</p>
     <div class="detail-controls">
+      <button type="button" class="btn secondary" id="rk-login-info">登录诊断</button>
       <button type="button" class="btn secondary" id="rk-via-browser">${icon('open')}直连浏览器</button>
       <button type="button" class="btn secondary" id="rk-relogin">重新登录</button>
     </div>
@@ -129,6 +131,7 @@ function rkGuide(mode='batch', fresh=false) {
   const home=$('#rk-home');
   const retry=$('#rk-link #rk-relogin');
   retry.onclick=()=>restartLogin(mode);
+  $('#rk-login-info').onclick=()=>bridge.showDiagnostics();
   $('#rk-via-browser').onclick=openDirectTasks;
   home.onclick=()=>bridge.erpCommand({kind:'home'});
   $('#rk-browser').onclick=async()=>{
@@ -282,7 +285,7 @@ function openDirectTasks() {
     <div class="direct-state" role="status">
       <span id="direct-state">正在准备本机连接…</span><b id="direct-code"></b>
     </div>
-    <div class="rk-guide-row"><b>1</b><div>首次使用，添加「黑洞助理 · 直连」<small>打开说明页，将同名按钮拖到 Chrome 或 Edge 的书签栏。已添加可跳过。</small>
+    <div class="rk-guide-row"><b>1</b><div>添加「黑洞助理 · 直连 0.4.5」<small>首次使用或从旧版升级，请将新按钮拖到 Chrome 或 Edge 书签栏，替换旧书签。</small>
       <button type="button" id="direct-guide" class="btn secondary">${icon('open')}打开直连书签页</button></div></div>
     <div class="rk-guide-row"><b>2</b><div>在已登录的锐酷任务页点直连书签<small>进入「设计 → 所有任务」，选择「仅查看自己」并搜索。看到表格后再点书签。请核对网站后决定是否允许访问本机网络。</small></div></div>
     <div class="rk-guide-row"><b>3</b><div>核对两边显示的连接码<small>号码一致再确认。保留任务页，之后可在助理里直接刷新六项。</small></div></div>
@@ -334,7 +337,9 @@ function openDirectTasks() {
 bridge.onDirect?.(data=>{
   const pending=waitingDirect;
   if (pending && data.session===pending.session) {
-    if (data.kind==='lost') {
+    if (data.kind==='outdated') {
+      pending.state.textContent='书签版本过旧。点「打开直连书签页」替换书签后，在任务页点新书签。';
+    } else if (data.kind==='lost') {
       pending.error(data.reason==='timeout'?'等待超时。请重新连接，然后点击直连书签。':'浏览器已断开，请确认锐酷任务页仍然打开。');
     } else if (data.kind==='pair' && /^\d{6}$/.test(data.code)) {
       pending.paired=true;
@@ -357,11 +362,13 @@ bridge.onDirect?.(data=>{
 
 // Publish a refresh as one snapshot. A cancelled, incomplete or expired refresh
 // cannot replace some categories with new rows while leaving stale counts.
-function takeDirectBlock(job,data) {
+function takeTaskBlock(job,data) {
   const status=job.status;
   job.id=0;
   try {
     if (data.kind!=='result') throw Error(data.message||'读取中断，请重试。');
+    if (data.value?.complete!==true || data.value?.counts?.[status]!==data.value?.rows?.length)
+      throw Error(data.value?.warning || '本项记录不完整，已保留上次数据。');
     job.pendingBlocks.push({status,value:data.value});
     if (job.queue.length) {
       rk.delay=setTimeout(rkNext,180);
@@ -375,7 +382,7 @@ function takeDirectBlock(job,data) {
   } catch(e) {
     rk.job=null;
     rk.notice='「'+status+'」'+e.message;
-    rk.action='direct-retry';
+    rk.action='batch-retry';
   }
   rkPaint();
 }
