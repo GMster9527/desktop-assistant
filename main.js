@@ -315,27 +315,70 @@ if (!app.requestSingleInstanceLock({ uninstall: uninstallOnly })) {
   }
 
   // 诊断只显示尺寸、相对偏移和连接状态，不收集桌面内容或 ERP 表单。
-  async function showDiagnostics(parent) {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+  let diagnosticsWindow;
+  const diagnosticsFile = path.join(__dirname, 'renderer', 'diagnostics.html');
+  function diagnosticsSnapshot() {
     const b = mainWindow.getBounds();
     const display = mode === 'panel' ? screen.getDisplayMatching(b) :
       screen.getDisplayNearestPoint({ x: ballPos[0] + BALL / 2, y: ballPos[1] + BALL / 2 });
     const wa = display.workArea;
     const dx = b.x - wa.x + (b.width - wa.width) / 2;
     const dy = b.y - wa.y + (b.height - wa.height) / 2;
-    const detail = [
+    const details = [
       '黑洞助理 ' + version,
       '工作区 ' + wa.width + ' × ' + wa.height + ' DIP，缩放 ' + Math.round(display.scaleFactor * 100) + '%',
-      mode === 'panel' ? '主面板 ' + b.width + ' × ' + b.height + ' DIP，中心偏移 X ' + dx + ' / Y ' + dy + ' DIP' : '当前为悬浮球模式',
-      'ERP 最近状态　' + erp.diagnostic()
+      mode === 'panel' ? '主面板 ' + b.width + ' × ' + b.height + ' DIP，中心偏移 X ' + dx + ' / Y ' + dy + ' DIP' : '当前为悬浮球模式'
     ].join('\n');
-    const options = {
-      type: 'info', title: '黑洞助理', message: '窗口和登录诊断', detail,
-      buttons: ['关闭', '复制信息'], defaultId: 0, cancelId: 0
-    };
-    const { response } = parent instanceof BrowserWindow && !parent.isDestroyed()
-      ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-    if (response === 1) clipboard.writeText(detail);
+    return { details, status: erp.diagnostic() };
+  }
+
+  // 只接收诊断页主框架的两种操作。复制内容由主进程当场生成。
+  ipcMain.handle('diagnostics', (event, action) => {
+    if (!diagnosticsWindow || diagnosticsWindow.isDestroyed() ||
+        event.sender !== diagnosticsWindow.webContents || event.senderFrame !== event.sender.mainFrame ||
+        event.senderFrame?.url !== pathToFileURL(diagnosticsFile).href ||
+        !mainWindow || mainWindow.isDestroyed() || !['read', 'copy'].includes(action)) return null;
+    const snapshot = diagnosticsSnapshot();
+    if (action === 'copy') clipboard.writeText(snapshot.details + '\nERP 最近状态　' + snapshot.status);
+    return snapshot;
+  });
+
+  function showDiagnostics(parent) {
+    if (!mainWindow || mainWindow.isDestroyed() || quitting) return;
+    const fromERP = parent instanceof BrowserWindow && !parent.isDestroyed();
+    function present(win) {
+      if (win.isDestroyed()) return;
+      if (win.isMinimized()) win.restore();
+      if (fromERP) win.showInactive();
+      else win.show();
+    }
+    if (diagnosticsWindow && !diagnosticsWindow.isDestroyed()) {
+      present(diagnosticsWindow);
+      return;
+    }
+    // 独立非模态窗口，靠屏幕边缘打开，登录页可以继续输入。
+    const area = screen.getDisplayMatching((fromERP ? parent : mainWindow).getBounds()).workArea;
+    const { width, height } = centeredBounds(area, 404, 350);
+    const win = diagnosticsWindow = new BrowserWindow({
+      x: area.x + area.width - width - 12, y: area.y + 12, width, height,
+      show: false, autoHideMenuBar: true, icon: iconPath('icon-256.png'),
+      title: '黑洞助理 · 窗口和登录诊断',
+      webPreferences: {
+        preload: path.join(__dirname, 'diagnostics-preload.js'),
+        sandbox: true, contextIsolation: true, nodeIntegration: false,
+        webSecurity: true, backgroundThrottling: false
+      }
+    });
+    win.setMenu(null);
+    const contents = win.webContents;
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-navigate', event => event.preventDefault());
+    contents.on('will-redirect', event => event.preventDefault());
+    const destroy = () => { if (!win.isDestroyed()) win.destroy(); };
+    contents.once('render-process-gone', destroy);
+    win.once('closed', () => { if (diagnosticsWindow === win) diagnosticsWindow = null; });
+    win.once('ready-to-show', () => present(win));
+    win.loadFile(diagnosticsFile).catch(destroy);
   }
 
   function buildContextMenu() {

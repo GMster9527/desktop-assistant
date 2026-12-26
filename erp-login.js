@@ -15,7 +15,7 @@ function loginPhase() {
       try {
         const target = new URL(settings.url, location.href);
         const path = target.pathname.replace(/\/$/,'');
-        return settings.type === 'POST' && target.origin === location.origin &&
+        return String(settings.type).toUpperCase() === 'POST' && target.origin === location.origin &&
           (path === '/login' || path === location.pathname.replace(/\/$/,''));
       } catch { return false; }
     };
@@ -49,7 +49,7 @@ function loginPhase() {
     if (/登录失败|密码错误|密码不正确|验证码错误|账号已锁定/.test(node.textContent)) return 'rejected';
     if (/正在验证登录|正在登录/.test(node.textContent)) busy = true;
   }
-  return busy ? 'busy' : 'unknown';
+  return busy ? 'busy' : state.watching ? 'unknown' : 'no-listener';
 }
 
 const probe = '(' + loginPhase.toString() + ')()';
@@ -67,64 +67,122 @@ function describe(phase) {
   }
 }
 
-// 每个临时窗口单独计时。切换页面、断开和重新提交时作废之前的检查。
-function watchLogin({ contents, valid, report, recover, stalled }) {
-  let serial = 0, request, timer, last = '';
+// 只分类 Content-Type。响应头、URL、返回正文均不进入诊断。
+function responseType(headers) {
+  const key = Object.keys(headers || {}).find(k => k.toLowerCase() === 'content-type');
+  const raw = headers?.[key];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== 'string' || !value) return '';
+  const mime = value.split(';')[0].trim().toLowerCase();
+  if (mime === 'application/json' || mime.endsWith('+json')) return 'JSON';
+  if (mime === 'text/html') return 'HTML';
+  if (mime === 'text/plain') return '文本';
+  return '其他格式';
+}
+
+// 超时由主进程独立处理。网页卡死时 executeJavaScript 可能始终不返回，
+// 不允许用其回调安排超时，也不允许上一轮的迟到结果触发跳转。
+function watchLogin({ contents, valid, atLogin, report, recover, stalled }) {
+  let serial = 0, request, deadline, poll, since;
   function stop() {
-    clearTimeout(timer);
-    request = undefined;
+    clearTimeout(deadline);
+    clearTimeout(poll);
+    request = since = undefined;
     ++serial;
   }
-  function active(id) {
-    return id === serial && valid();
+  const active = id => id === serial && valid();
+  const onPage = () => atLogin(contents.getURL());
+  const matches = id => id == null || id === request;
+  function elapsed() {
+    return since == null ? '' : '（已用 ' + Math.floor((Date.now() - since) / 1000) + ' 秒）';
   }
   function arm() {
-    if (valid(true) && typeof contents.executeJavaScript === 'function')
+    if (valid() && onPage() && typeof contents.executeJavaScript === 'function')
       contents.executeJavaScript(probe).catch(() => {});
   }
   function begin(id) {
     stop();
     request = id;
+    since = Date.now();
     const current = serial;
-    last = '';
-    timer = setTimeout(() => {
-      if (active(current)) report('登录请求已等待 15 秒，锐酷尚未返回结果。');
-    },15000);
+    deadline = setTimeout(() => {
+      if (active(current)) report('登录请求已等待 15 秒，尚未收到锐酷响应。请检查网络。');
+    }, 15000);
   }
-  const matches = id => request == null || id === request;
-  function completed(status, id) {
-    clearTimeout(timer);
-    request = id;
-    const current = ++serial;
-    const prefix = '登录请求 HTTP ' + status + ' · ';
-    if (status < 200 || status >= 300 || typeof contents.executeJavaScript !== 'function') return;
-    const check = async attempt => {
+  function navigating() {
+    stop();
+    const current = serial;
+    since = Date.now();
+    deadline = setTimeout(() => {
+      if (active(current)) report('后台页面加载超过 10 秒，尚未确认进入后台。请检查网络或返回助理。');
+    }, 10000);
+  }
+  function completed(status, id, headers) {
+    if (!matches(id)) return;
+    stop();
+    if (status < 200 || status >= 300) return;
+    const current = serial;
+    since = Date.now();
+    const format = responseType(headers);
+    const prefix = '登录请求 HTTP ' + status + (format ? ' · ' + format : '') + ' · ';
+    let pending = false, phase = '', last = '', timedOut = false;
+    function finish(detail) {
+      stop();
+      report(prefix + detail);
+    }
+    deadline = setTimeout(() => {
       if (!active(current)) return;
-      let phase;
-      try { phase = await contents.executeJavaScript(probe); } catch { /* 页面可能正在跳转 */ }
+      if (!onPage()) return finish('已离开登录页，请核对当前页面。');
+      let detail;
+      if (contents.isLoadingMainFrame()) detail = '主页面仍在加载，未能确认验证结果。';
+      else if (pending) detail = '网页脚本没有回应，未能确认验证结果。';
+      else if (phase === 'no-listener') detail = '未检测到网页验证事件，无法确认登录结果。';
+      else if (phase === 'probe-error') detail = '网页状态读取失败，无法确认登录结果。';
+      else if (phase === 'accepted') detail = '业务码 0，尚未确认打开后台。';
+      else detail = describe(phase) || '网页未提供可识别的验证结果。';
+      timedOut = true;
+      const summary = prefix + '检查超时（7 秒）。' + detail;
+      report(summary);
+      stalled(summary, () => active(current) && onPage());
+    }, 7000);
+
+    const check = async () => {
       if (!active(current)) return;
-      const message = describe(phase);
-      if (message && message !== last) report(prefix + message);
-      last = message;
-      if (message && (phase === 'rejected' || phase.startsWith('denied:'))) return;
-      if (phase === 'accepted' && attempt >= 1) {
-        // 只在站点明确返回成功且网页迟迟未跳转时打开同一会话的固定首页一次。
-        stop();
-        report(prefix + '业务码 0，页面未跳转，正在打开后台。');
-        recover();
-        return;
+      if (!onPage()) return finish('已离开登录页，请核对当前页面。');
+      if (contents.isLoadingMainFrame()) {
+        if (!timedOut && last !== 'loading') report(prefix + '主页面加载中，稍后自动复查。');
+        last = 'loading';
+      } else {
+        pending = true;
+        let result;
+        try { result = await contents.executeJavaScript(probe); }
+        catch { result = 'probe-error'; }
+        if (!active(current)) return;
+        pending = false;
+        if (!onPage()) return finish('已离开登录页，请核对当前页面。');
+        phase = typeof result === 'string' && result.length < 32 ? result : 'unknown';
+        const message = describe(phase);
+        if (message && (phase === 'rejected' || phase.startsWith('denied:'))) return finish(message);
+        // 超时后保留同一次验证的明确结果，但不再自动导航。
+        if (timedOut && phase === 'accepted') {
+          // 同一轮已弹出的「进入后台」仍可手动使用；新请求和导航会作废它。
+          since = undefined;
+          report(prefix + '锐酷稍后返回业务码 0，请点「进入后台」确认。');
+          return;
+        }
+        if (phase === 'accepted' && Date.now() - since >= 2000 && !contents.isLoadingMainFrame()) {
+          finish('业务码 0，网页未跳转，正在打开后台。');
+          recover();
+          return;
+        }
+        if (!timedOut && phase !== last) report(prefix + (message || '尚未确认网页验证结果，正在复查。'));
+        last = phase;
       }
-      if (attempt < 2) {
-        timer = setTimeout(() => check(attempt + 1), attempt === 0 ? 1800 : 5000);
-        return;
-      }
-      const detail = prefix + (message || '未能确认登录结果，仍停在登录页。');
-      report(detail);
-      stalled(detail, () => active(current));
+      if (!timedOut || Date.now() - since < 30000) poll = setTimeout(check, timedOut ? 2000 : 600);
     };
-    timer = setTimeout(() => check(0), 220);
+    poll = setTimeout(check, 220);
   }
-  return { stop, arm, begin, matches, completed };
+  return { stop, arm, begin, matches, completed, navigating, elapsed };
 }
 
 module.exports = { watchLogin, describe, probe };

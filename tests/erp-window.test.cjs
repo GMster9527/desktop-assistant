@@ -300,6 +300,54 @@ if (process.versions.electron) {
     assert.doesNotMatch(h.bridge.diagnostic(),/private|secret/);
   });
 
+  test('HTTP 200 后独立计时，加载与未响应有区分。只更新同一轮迟到的结果', async t => {
+    async function attempt(execute, loading = false) {
+      const h = simulated();
+      t.after(h.bridge.dispose);
+      await h.open();
+      const wc = h.window.webContents;
+      wc.isLoadingMainFrame = () => loading;
+      wc.executeJavaScript = execute;
+      const post = {id:10, url:h.window.url, method:'POST', resourceType:'xhr'};
+      h.session.filter(post, res => assert.equal(res.cancel,false));
+      h.session.complete({...post,statusCode:200,responseHeaders:{
+        'Content-Type':['application/json; charset=private'], 'Other':['private']
+      }});
+      return {h,wc,post};
+    }
+    let release, stale;
+    const busy = await attempt(() => new Promise(resolve => { release=resolve; }));
+    const retry = await attempt(() => new Promise(resolve => { stale=resolve; }));
+    const loading = await attempt(async ()=>'denied:503', true);
+    const recovered = await attempt(async ()=>'denied:501', true);
+    const nav = await attempt(async ()=>'unknown');
+    nav.wc.emit('did-start-navigation',{},'https://shopifymgr.doub8.com/index',false,true);
+    await pause(420);
+    recovered.wc.isLoadingMainFrame=()=>false;
+    await pause(6800);
+    assert.match(busy.h.bridge.diagnostic(),/HTTP 200.*JSON.*检查超时.*脚本没有回应/);
+    assert.match(loading.h.bridge.diagnostic(),/主页面仍在加载/);
+    assert.match(recovered.h.bridge.diagnostic(),/业务码 501/);
+    assert.equal(busy.h.events.filter(e=>e.message?.includes('检查超时')).length,1);
+    assert.doesNotMatch(JSON.stringify(busy.h.events),/private/);
+    assert.ok(retry.h.window.menu.some(item=>item.label==='进入后台'));
+    const next={...retry.post,id:11};
+    retry.h.session.filter(next,()=>{});
+    retry.h.session.complete({...next,statusCode:403});
+    release('denied:502');
+    stale('accepted');
+    await pause(100);
+    assert.match(busy.h.bridge.diagnostic(),/业务码 502/);
+    assert.match(retry.h.bridge.diagnostic(),/HTTP 403/);
+    assert.equal(retry.h.window.url,retry.post.url);
+    await pause(2900);
+    assert.match(nav.h.bridge.diagnostic(),/后台页面加载超过 10 秒/);
+    nav.wc.emit('did-navigate',{},nav.post.url,200);
+    assert.match(nav.h.bridge.diagnostic(),/后台跳转回登录页/);
+    nav.h.cmd({kind:'stop'});
+    assert.match(nav.h.bridge.diagnostic(),/窗口已关闭/);
+  });
+
   test('主动重新登录关闭旧会话，拒绝外部请求和前一个窗口的迟到事件', async t => {
     const h = simulated();
     t.after(h.bridge.dispose);

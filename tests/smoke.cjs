@@ -109,19 +109,33 @@ async function check(win) {
   tray.emit('right-click');
   assert.equal(menu.items[0].label, '黑洞助理 ' + require('../package.json').version);
   assert.equal(menu.items[0].enabled, false);
-  const { dialog, clipboard } = require('electron');
-  const message = dialog.showMessageBox, write = clipboard.writeText;
+  const { BrowserWindow, clipboard } = require('electron');
+  const write = clipboard.writeText;
   let diagnostic, copied;
   try {
-    dialog.showMessageBox = async options => { diagnostic=options.detail; return { response:1 }; };
     clipboard.writeText = text => { copied=text; };
-    menu.items.find(item => item.label === '查看诊断信息…').click();
-    await pause(20);
-    assert.match(diagnostic, /中心偏移 X .*? \/ Y .*? DIP/);
-    assert.match(diagnostic, /ERP 最近状态.*未连接/);
-    assert.equal(copied,diagnostic);
+    const open = () => menu.items.find(item => item.label === '查看诊断信息…').click();
+    const windows = () => BrowserWindow.getAllWindows().filter(w=>
+      w.webContents.getURL().endsWith('/renderer/diagnostics.html'));
+    open();
+    await until(() => windows().length === 1 && windows()[0].isVisible(), '打开实时诊断');
+    diagnostic = windows()[0];
+    open();
+    assert.equal(windows().length,1);
+    const view = js => diagnostic.webContents.executeJavaScript(js);
+    await until(()=>view('document.getElementById("status").textContent.includes("未连接")'),'实时诊断初始状态');
+    const before = await view('document.getElementById("details").textContent');
+    offset();
+    await until(async()=>before !== await view('document.getElementById("details").textContent'), '实时刷新坐标');
+    const latest = await view('document.getElementById("details").textContent');
+    assert.match(latest, /中心偏移 X .*? \/ Y .*? DIP/);
+    await view('document.getElementById("copy").click()');
+    await until(()=>!!copied, '复制最新信息');
+    assert.equal(copied, latest+'\nERP 最近状态　未连接');
+    await view('setTimeout(()=>document.getElementById("close").click(),10);true');
+    await until(()=>diagnostic.isDestroyed(), '关闭诊断');
   } finally {
-    dialog.showMessageBox=message;
+    if (diagnostic && !diagnostic.isDestroyed()) diagnostic.destroy();
     clipboard.writeText=write;
   }
   menu.items.find(item => item.label === '主面板居中').click();

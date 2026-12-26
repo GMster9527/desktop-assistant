@@ -285,7 +285,7 @@ function openDirectTasks() {
     <div class="direct-state" role="status">
       <span id="direct-state">正在准备本机连接…</span><b id="direct-code"></b>
     </div>
-    <div class="rk-guide-row"><b>1</b><div>添加「黑洞助理 · 直连 0.4.5」<small>首次使用或从旧版升级，请将新按钮拖到 Chrome 或 Edge 书签栏，替换旧书签。</small>
+    <div class="rk-guide-row"><b>1</b><div>添加「黑洞助理 · 直连 0.4.5」<small>已有 0.4.5 书签可直接使用。首次使用或仍用 0.4.4 时，请将新按钮拖到 Chrome 或 Edge 书签栏。</small>
       <button type="button" id="direct-guide" class="btn secondary">${icon('open')}打开直连书签页</button></div></div>
     <div class="rk-guide-row"><b>2</b><div>在已登录的锐酷任务页点直连书签<small>进入「设计 → 所有任务」，选择「仅查看自己」并搜索。看到表格后再点书签。请核对网站后决定是否允许访问本机网络。</small></div></div>
     <div class="rk-guide-row"><b>3</b><div>核对两边显示的连接码<small>号码一致再确认。保留任务页，之后可在助理里直接刷新六项。</small></div></div>
